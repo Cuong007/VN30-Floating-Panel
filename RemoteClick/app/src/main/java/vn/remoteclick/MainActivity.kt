@@ -15,7 +15,7 @@ class MainActivity : Activity() {
     private lateinit var status: TextView
     private lateinit var rows: LinearLayout
     private val rowViews = mutableListOf<KeyRow>()
-    private val permissionAction by lazy { "$"+"packageName.USB_PERMISSION" }
+    private val permissionAction by lazy { "${packageName}.USB_PERMISSION" }
 
     private val permissionReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
