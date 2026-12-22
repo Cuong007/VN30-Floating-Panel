@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">Remote Click</string>
+    <string name="accessibility_description">Nhận lệnh từ remote hồng ngoại qua USB và click tại tọa độ đã cấu hình.</string>
+</resources>
