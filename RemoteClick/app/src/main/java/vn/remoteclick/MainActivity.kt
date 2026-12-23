@@ -51,7 +51,7 @@ class MainActivity : Activity() {
             val line = intent.getStringExtra("line") ?: return
             val match = Regex("^(PRESS|REPEAT|RELEASE)(\\d+)$").matchEntire(line) ?: return
             val wireKey = match.groupValues[2].toIntOrNull() ?: return
-            val displayKey = if (wireKey in 1..31) wireKey else if (wireKey == 0) 1 else return
+            val displayKey = if (wireKey in 1..31) wireKey - 1 else if (wireKey == 0) 0 else return
             status.text = "USB nhận $line → key$displayKey. Kiểm tra key này đã bật và Trợ năng đang hoạt động."
         }
     }
@@ -177,7 +177,7 @@ class MainActivity : Activity() {
         for (n in 0..30) {
             val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, 2, 0, 2) }
             val enabled = CheckBox(this).apply {
-                text = "key${n + 1}"; isChecked = prefs.getBoolean("k${n}_on", false); textSize = 12f; minWidth = 100
+                text = "key$n"; isChecked = prefs.getBoolean("k${n}_on", false); textSize = 12f; minWidth = 100
                 setOnCheckedChangeListener { _, _ -> saveRows(); refreshDots() }
             }
             val mode = Spinner(this).apply {
