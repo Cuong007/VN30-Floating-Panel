@@ -63,18 +63,18 @@ class RemoteAccessibilityService : AccessibilityService() {
     }
 
     private fun markerLabel(id: Int): String {
-        val key = id / 10; val index = id % 10
+        val key = id / 11; val index = id % 11
         return if (getSharedPreferences(PREFS, MODE_PRIVATE).getInt("k${key}_multi_count", 1) > 1) "$key${(97 + index).toChar()}" else key.toString()
     }
     private fun coordKey(id: Int, axis: String): String {
-        val key = id / 10; val index = id % 10
+        val key = id / 11; val index = id % 11
         return if (index == 0) "k${key}_$axis" else "k${key}_${(97 + index).toChar()}_$axis"
     }
     private fun refreshMarkers() {
         if (!::wm.isInitialized) return
         val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
         val ids = (0..30).filter { prefs.getBoolean("k${it}_on", false) }.flatMap { key ->
-            (0 until prefs.getInt("k${key}_multi_count", 1).coerceIn(1, 10)).map { key * 10 + it }
+            (0 until prefs.getInt("k${key}_multi_count", 1).coerceIn(1, 10)).map { key * 11 + it }
         }
         (markers.keys - ids.toSet()).forEach { removeMarker(it) }
         if (!visible) { markers.keys.toList().forEach { removeMarker(it) }; return }
@@ -91,7 +91,7 @@ class RemoteAccessibilityService : AccessibilityService() {
         }
     }
     private fun addMarker(id: Int) {
-        val key = id / 10; val index = id % 10
+        val key = id / 11; val index = id % 11
         val prefs = getSharedPreferences(PREFS, MODE_PRIVATE); val size = dp(dotSizeDp)
         val defaultX = (screenW * (0.25f + (key % 5) * 0.1f + index * 0.018f)).toInt()
         val defaultY = (screenH * (0.25f + (key / 5) * 0.07f + index * 0.018f)).toInt()
@@ -206,7 +206,7 @@ class RemoteAccessibilityService : AccessibilityService() {
         val delay = prefs.getInt("k${key}_multi_delay_$index", if (index == 0) 100 else 500).coerceIn(0, 60000).toLong()
         val task = Runnable {
             if (!active.containsKey(key)) return@Runnable
-            val id = key * 10 + index
+            val id = key * 11 + index
             val x = prefs.getInt(coordKey(id, "x"), prefs.getInt("k${key}_x", screenW / 2)).coerceIn(0, screenW - 1)
             val y = prefs.getInt(coordKey(id, "y"), prefs.getInt("k${key}_y", screenH / 2)).coerceIn(0, screenH - 1)
             tap(x, y, id) { if (active.containsKey(key)) runMultiClick(key, index + 1, count) }
