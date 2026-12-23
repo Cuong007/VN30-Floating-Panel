@@ -51,7 +51,7 @@ class MainActivity : Activity() {
             val line = intent.getStringExtra("line") ?: return
             val match = Regex("^(PRESS|REPEAT|RELEASE)(\\d+)$").matchEntire(line) ?: return
             val wireKey = match.groupValues[2].toIntOrNull() ?: return
-            val displayKey = if (wireKey in 1..31) wireKey - 1 else if (wireKey == 0) 0 else return
+            val displayKey = wireKey.takeIf { it in 0..30 } ?: return
             status.text = "USB nhận $line → key$displayKey. Kiểm tra key này đã bật và Trợ năng đang hoạt động."
         }
     }
