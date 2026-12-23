@@ -116,9 +116,9 @@ class MainActivity : Activity() {
         outer.addView(rows)
         val scroll = ScrollView(this).apply {
             isFillViewport = true
-            addView(outer, ScrollView.LayoutParams(
-                LinearLayout.LayoutParams.MATCH_PARENT,
-                LinearLayout.LayoutParams.WRAP_CONTENT
+            addView(outer, android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT
             ))
         }
         setContentView(scroll)
