@@ -391,16 +391,7 @@ class MainActivity : Activity() {
             val name = input.text.toString().trim()
             if (name.isBlank()) return@setPositiveButton
             saveRows()
-            val prefs = getSharedPreferences(RemoteAccessibilityService.PREFS, MODE_PRIVATE)
-            val data = JSONObject()
-            for (key in 0..30) for (field in listOf("on", "x", "y", "continuous", "interval", "hold")) {
-                val k = "k${key}_$field"
-                when (field) {
-                    "on", "continuous" -> data.put(k, prefs.getBoolean(k, false))
-                    else -> data.put(k, prefs.getInt(k, if (field == "interval") 120 else if (field == "hold") 400 else 0))
-                }
-            }
-            data.put("dotSize", dotSize)
+            val data = buildProfileJson()
             getSharedPreferences("remote_click_profiles", MODE_PRIVATE).edit().putString("profile_$name", data.toString()).apply()
             Toast.makeText(this, "Đã lưu profile $name", Toast.LENGTH_SHORT).show()
         }.setNegativeButton("Hủy", null).show()
@@ -410,11 +401,29 @@ class MainActivity : Activity() {
         saveRows()
         val prefs = getSharedPreferences(RemoteAccessibilityService.PREFS, MODE_PRIVATE)
         val data = JSONObject()
-        for (key in 0..30) for (field in listOf("on", "x", "y", "continuous", "interval", "hold")) {
-            val k = "k${key}_$field"
-            when (field) {
-                "on", "continuous" -> data.put(k, prefs.getBoolean(k, false))
-                else -> data.put(k, prefs.getInt(k, if (field == "interval") 120 else if (field == "hold") 400 else 0))
+        for (key in 0..30) {
+            for (field in listOf("on", "x", "y", "continuous", "interval", "hold", "multi_count")) {
+                val prefKey = "k${key}_${field}"
+                when (field) {
+                    "on", "continuous" -> data.put(prefKey, prefs.getBoolean(prefKey, false))
+                    else -> data.put(prefKey, prefs.getInt(prefKey, when (field) {
+                        "interval" -> 120
+                        "hold" -> 400
+                        "multi_count" -> 1
+                        else -> 0
+                    }))
+                }
+            }
+            for (index in 0..9) {
+                val delayKey = "k${key}_multi_delay_${index}"
+                data.put(delayKey, prefs.getInt(delayKey, if (index == 0) 100 else 500))
+                if (index > 0) {
+                    val suffix = ('a'.code + index).toChar()
+                    for (axis in listOf("x", "y")) {
+                        val coordKey = "k${key}_${suffix}_${axis}"
+                        if (prefs.contains(coordKey)) data.put(coordKey, prefs.getInt(coordKey, 0))
+                    }
+                }
             }
         }
         data.put("dotSize", dotSize); data.put("dotsVisible", dotsVisible); data.put("dotsLocked", dotsLocked)
@@ -467,16 +476,34 @@ class MainActivity : Activity() {
 
     private fun applyProfile(data: JSONObject) {
         val editor = getSharedPreferences(RemoteAccessibilityService.PREFS, MODE_PRIVATE).edit()
-        for (key in 0..30) for (field in listOf("on", "x", "y", "continuous", "interval", "hold")) {
-            val k = "k${key}_$field"
-            if (data.has(k)) {
-                if (field == "on" || field == "continuous") editor.putBoolean(k, data.getBoolean(k)) else editor.putInt(k, data.getInt(k))
+        for (key in 0..30) {
+            val fields = mutableListOf("on", "x", "y", "continuous", "interval", "hold", "multi_count")
+            for (index in 0..9) {
+                fields.add("multi_delay_${index}")
+                if (index > 0) {
+                    val suffix = ('a'.code + index).toChar()
+                    fields.add("${suffix}_x")
+                    fields.add("${suffix}_y")
+                }
+            }
+            for (field in fields) {
+                val prefKey = "k${key}_${field}"
+                if (data.has(prefKey)) {
+                    if (field == "on" || field == "continuous") editor.putBoolean(prefKey, data.getBoolean(prefKey))
+                    else editor.putInt(prefKey, data.getInt(prefKey))
+                }
             }
         }
         editor.apply()
         rowViews.forEachIndexed { i, row ->
             row.enabled.isChecked = data.optBoolean("k${i}_on", false)
-            row.mode.setSelection(if (data.optBoolean("k${i}_continuous", false)) 1 else 0)
+            val count = data.optInt("k${i}_multi_count", 1).coerceIn(1, 10)
+            row.mode.setSelection(when {
+                count > 1 -> 2
+                data.optBoolean("k${i}_continuous", false) -> 1
+                else -> 0
+            })
+            row.multi.text = "${count}×"
             row.interval.setText(data.optInt("k${i}_interval", 120).toString())
             row.hold.setText(data.optInt("k${i}_hold", 400).toString())
         }
@@ -495,21 +522,7 @@ class MainActivity : Activity() {
         AlertDialog.Builder(this).setTitle("Tải profile").setItems(names.toTypedArray()) { _, which ->
             try {
                 val data = JSONObject(pp.getString("profile_${names[which]}", "{}") ?: "{}")
-                val editor = getSharedPreferences(RemoteAccessibilityService.PREFS, MODE_PRIVATE).edit()
-                for (key in 0..30) for (field in listOf("on", "x", "y", "continuous", "interval", "hold")) {
-                    val k = "k${key}_$field"
-                    if (data.has(k)) {
-                        if (field == "on" || field == "continuous") editor.putBoolean(k, data.getBoolean(k))
-                        else editor.putInt(k, data.getInt(k))
-                    }
-                }
-                editor.apply()
-                rowViews.forEachIndexed { i, row ->
-                    row.enabled.isChecked = data.optBoolean("k${i}_on", false)
-                    row.mode.setSelection(if (data.optBoolean("k${i}_continuous", false)) 1 else 0)
-                    row.interval.setText(data.optInt("k${i}_interval", 120).toString())
-                    row.hold.setText(data.optInt("k${i}_hold", 400).toString())
-                }
+                applyProfile(data)
                 dotSize = data.optInt("dotSize", dotSize).coerceIn(24, 96)
                 refreshDots()
                 sendBroadcast(Intent(RemoteAccessibilityService.ACTION_DOT_SIZE).setPackage(packageName).putExtra(RemoteAccessibilityService.EXTRA_VALUE, dotSize))
