@@ -49,7 +49,7 @@ class MainActivity : Activity() {
     private val serialStatusReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             val line = intent.getStringExtra("line") ?: return
-            val match = Regex("^(PRESS|REPEAT|RELEASE)(\\\\d+)$").matchEntire(line) ?: return
+            val match = Regex("^(PRESS|REPEAT|RELEASE)(\\d+)$").matchEntire(line) ?: return
             val wireKey = match.groupValues[2].toIntOrNull() ?: return
             val displayKey = if (wireKey in 1..31) wireKey else if (wireKey == 0) 1 else return
             status.text = "USB nhận $line → key$displayKey. Kiểm tra key này đã bật và Trợ năng đang hoạt động."
