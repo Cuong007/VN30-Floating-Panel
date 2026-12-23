@@ -192,6 +192,7 @@ class MainActivity : Activity() {
         discoverEsp8266(connectWhenFound = true)
     }
 
+    // LAN discovery checks the ESP8266 TCP listener and displays its current DHCP IP.
     private fun discoverEsp8266(connectWhenFound: Boolean) {
         if (!discoveryRunning.compareAndSet(false, true)) {
             status.text = "Đang tìm ESP8266, vui lòng chờ..."
