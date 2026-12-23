@@ -71,7 +71,7 @@ class RemoteAccessibilityService : AccessibilityService() {
         enabled.forEach { key ->
             val existing = markers[key]
             if (existing == null) addMarker(key) else {
-                existing.view.text = (key + 1).toString()
+                existing.view.text = key.toString()
                 existing.params.width = dp(dotSizeDp); existing.params.height = dp(dotSizeDp)
                 try { wm.updateViewLayout(existing.view, existing.params) } catch (_: Exception) {}
                 applyMarkerFlags(existing)
@@ -92,7 +92,7 @@ class RemoteAccessibilityService : AccessibilityService() {
         val y = (if (storedY < 0 || legacyDefault) defaultY else storedY).coerceIn(0, screenH - 1)
         if (storedX < 0 || legacyDefault) prefs.edit().putInt("k${key}_x", x).putInt("k${key}_y", y).apply()
         val view = TextView(this).apply {
-            text = (key + 1).toString(); textSize = 12f; gravity = Gravity.CENTER
+            text = key.toString(); textSize = 12f; gravity = Gravity.CENTER
             setTextColor(Color.WHITE); elevation = dp(8).toFloat()
             background = markerBackground()
             setOnTouchListener { _, e -> handleDrag(key, e) }
@@ -152,15 +152,8 @@ class RemoteAccessibilityService : AccessibilityService() {
 
     private fun parse(line: String) {
         val m = Regex("^(PRESS|REPEAT|RELEASE)(\\d+)$").matchEntire(line) ?: return
-        // The ESP8266 firmware numbers physical remote buttons from 1 to 31,
-        // while the app stores keys internally as 0 to 30.
-        // Accept PRESS0 as a legacy alias for the first key as well.
-        val wireKey = m.groupValues[2].toIntOrNull() ?: return
-        val key = when (wireKey) {
-            in 1..31 -> wireKey - 1
-            0 -> 0
-            else -> return
-        }
+        // Firmware and app use the same zero-based key IDs: 0 through 30.
+        val key = m.groupValues[2].toIntOrNull()?.takeIf { it in 0..30 } ?: return
         when (m.groupValues[1]) { "PRESS" -> onPress(key); "RELEASE" -> onRelease(key) }
     }
 
