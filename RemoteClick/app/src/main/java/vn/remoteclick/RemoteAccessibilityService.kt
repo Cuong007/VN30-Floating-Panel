@@ -11,7 +11,6 @@ import android.os.Handler
 import android.os.Looper
 import android.view.Gravity
 import android.view.MotionEvent
-import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.widget.TextView
@@ -21,229 +20,191 @@ class RemoteAccessibilityService : AccessibilityService() {
         const val PREFS = "remote_click_settings"
         const val ACTION_SERIAL = "vn.remoteclick.SERIAL"
         const val ACTION_STOP = "vn.remoteclick.STOP"
-        const val ACTION_SELECT_KEY = "vn.remoteclick.SELECT_KEY"
+        const val ACTION_REFRESH_DOTS = "vn.remoteclick.REFRESH_DOTS"
         const val ACTION_DOT_VISIBLE = "vn.remoteclick.DOT_VISIBLE"
         const val ACTION_DOT_LOCK = "vn.remoteclick.DOT_LOCK"
-        const val ACTION_DOT_POSITION = "vn.remoteclick.DOT_POSITION"
-        const val EXTRA_KEY = "key"
+        const val ACTION_DOT_SIZE = "vn.remoteclick.DOT_SIZE"
         const val EXTRA_VALUE = "value"
-        const val EXTRA_X = "x"
-        const val EXTRA_Y = "y"
     }
-
-    private val handler = Handler(Looper.getMainLooper())
+    private data class Marker(val view: TextView, val params: WindowManager.LayoutParams)
+    private val markers = mutableMapOf<Int, Marker>()
     private val active = mutableMapOf<Int, Runnable?>()
-    private lateinit var windowManager: WindowManager
-    private var dotView: TextView? = null
-    private var dotParams: WindowManager.LayoutParams? = null
-    private var selectedKey = 0
-    private var dotVisible = true
-    private var dotLocked = false
+    private val handler = Handler(Looper.getMainLooper())
+    private lateinit var wm: WindowManager
+    private var visible = true
+    private var locked = false
+    private var dotSizeDp = 48
     private var screenW = 1
     private var screenH = 1
-    private var dragStartX = 0f
-    private var dragStartY = 0f
-    private var startWindowX = 0
-    private var startWindowY = 0
-    private var moved = false
 
     private val receiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             when (intent.action) {
                 ACTION_SERIAL -> parse(intent.getStringExtra("line") ?: "")
                 ACTION_STOP -> stopAll()
-                ACTION_SELECT_KEY -> {
-                    selectedKey = intent.getIntExtra(EXTRA_KEY, 0).coerceIn(0, 30)
-                    showOrUpdateDot()
-                }
-                ACTION_DOT_VISIBLE -> {
-                    dotVisible = intent.getBooleanExtra(EXTRA_VALUE, true)
-                    showOrUpdateDot()
-                }
-                ACTION_DOT_LOCK -> {
-                    dotLocked = intent.getBooleanExtra(EXTRA_VALUE, false)
-                    updateDotAppearance()
-                }
+                ACTION_REFRESH_DOTS -> refreshMarkers()
+                ACTION_DOT_VISIBLE -> { visible = intent.getBooleanExtra(EXTRA_VALUE, true); refreshMarkers() }
+                ACTION_DOT_LOCK -> { locked = intent.getBooleanExtra(EXTRA_VALUE, false); updateMarkerFlags() }
+                ACTION_DOT_SIZE -> { dotSizeDp = intent.getIntExtra(EXTRA_VALUE, 48).coerceIn(24, 96); refreshMarkers() }
             }
         }
     }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        windowManager = getSystemService(WINDOW_SERVICE) as WindowManager
+        wm = getSystemService(WINDOW_SERVICE) as WindowManager
         registerReceiver(receiver, IntentFilter().apply {
-            addAction(ACTION_SERIAL); addAction(ACTION_STOP); addAction(ACTION_SELECT_KEY)
-            addAction(ACTION_DOT_VISIBLE); addAction(ACTION_DOT_LOCK)
+            addAction(ACTION_SERIAL); addAction(ACTION_STOP); addAction(ACTION_REFRESH_DOTS)
+            addAction(ACTION_DOT_VISIBLE); addAction(ACTION_DOT_LOCK); addAction(ACTION_DOT_SIZE)
         }, RECEIVER_NOT_EXPORTED)
-        updateScreenBounds()
-        showOrUpdateDot()
+        refreshMarkers()
     }
 
-    private fun updateScreenBounds() {
-        val metrics = resources.displayMetrics
-        screenW = metrics.widthPixels.coerceAtLeast(1)
-        screenH = metrics.heightPixels.coerceAtLeast(1)
-    }
-
-    private fun showOrUpdateDot() {
-        if (!dotVisible) {
-            removeDot()
-            return
-        }
-        updateScreenBounds()
+    private fun refreshMarkers() {
+        if (!::wm.isInitialized) return
         val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
-        val x = prefs.getInt("k${selectedKey}_x", screenW / 2).coerceIn(0, screenW - 1)
-        val y = prefs.getInt("k${selectedKey}_y", screenH / 2).coerceIn(0, screenH - 1)
-        if (dotView == null) {
-            val size = (48 * resources.displayMetrics.density).toInt()
-            val view = TextView(this).apply {
-                text = (selectedKey + 1).toString()
-                textSize = 12f
-                gravity = Gravity.CENTER
-                setTextColor(Color.WHITE)
-                background = GradientDrawable().apply {
-                    shape = GradientDrawable.OVAL
-                    setColor(0xff087f8c.toInt())
-                    setStroke((2 * resources.displayMetrics.density).toInt().coerceAtLeast(1), Color.WHITE)
-                }
-                elevation = 12f
-                setOnTouchListener { _, event -> handleDotTouch(event) }
-            }
-            val params = WindowManager.LayoutParams(
-                size, size, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
-                WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-                PixelFormat.TRANSLUCENT
-            ).apply { gravity = Gravity.TOP or Gravity.START; this.x = x - size / 2; this.y = y - size / 2 }
-            try {
-                windowManager.addView(view, params)
-                dotView = view
-                dotParams = params
-            } catch (_: Exception) { dotView = null; dotParams = null }
-        } else {
-            dotView?.text = (selectedKey + 1).toString()
-            dotParams?.let {
-                val size = it.width
-                it.x = x - size / 2
-                it.y = y - size / 2
-                try { windowManager.updateViewLayout(dotView, it) } catch (_: Exception) {}
+        val enabled = (0..30).filter { prefs.getBoolean("k${it}_on", false) }
+        (markers.keys - enabled.toSet()).forEach { removeMarker(it) }
+        if (!visible) { markers.keys.toList().forEach { removeMarker(it) }; return }
+        screenW = resources.displayMetrics.widthPixels.coerceAtLeast(1)
+        screenH = resources.displayMetrics.heightPixels.coerceAtLeast(1)
+        enabled.forEach { key ->
+            val existing = markers[key]
+            if (existing == null) addMarker(key) else {
+                existing.view.text = (key + 1).toString()
+                existing.params.width = dp(dotSizeDp); existing.params.height = dp(dotSizeDp)
+                try { wm.updateViewLayout(existing.view, existing.params) } catch (_: Exception) {}
+                applyMarkerFlags(existing)
             }
         }
-        updateDotAppearance()
     }
 
-    private fun handleDotTouch(event: MotionEvent): Boolean {
-        val params = dotParams ?: return false
+    private fun addMarker(key: Int) {
+        val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+        val size = dp(dotSizeDp)
+        val defaultX = (screenW * (0.25f + (key % 5) * 0.1f)).toInt()
+        val defaultY = (screenH * (0.25f + (key / 5) * 0.07f)).toInt()
+        val x = prefs.getInt("k${key}_x", defaultX).coerceIn(0, screenW - 1)
+        val y = prefs.getInt("k${key}_y", defaultY).coerceIn(0, screenH - 1)
+        val view = TextView(this).apply {
+            text = (key + 1).toString(); textSize = 12f; gravity = Gravity.CENTER
+            setTextColor(Color.WHITE); elevation = dp(8).toFloat()
+            background = markerBackground()
+            setOnTouchListener { _, e -> handleDrag(key, e) }
+        }
+        val params = WindowManager.LayoutParams(size, size,
+            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+            WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+            PixelFormat.TRANSLUCENT).apply {
+            gravity = Gravity.TOP or Gravity.START
+            this.x = (x - size / 2).coerceAtLeast(0); this.y = (y - size / 2).coerceAtLeast(0)
+        }
+        try { wm.addView(view, params); val marker = Marker(view, params); markers[key] = marker; applyMarkerFlags(marker) }
+        catch (_: Exception) {}
+    }
+
+    private fun markerBackground() = GradientDrawable().apply {
+        shape = GradientDrawable.OVAL; setColor(if (locked) 0xffd97706.toInt() else 0xff087f8c.toInt())
+        setStroke(dp(2), Color.WHITE)
+    }
+
+    private fun applyMarkerFlags(marker: Marker) {
+        marker.params.flags = WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
+            (if (locked) WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE else 0)
+        marker.view.alpha = if (locked) 0.78f else 1f
+        marker.view.background = markerBackground()
+        try { wm.updateViewLayout(marker.view, marker.params) } catch (_: Exception) {}
+    }
+
+    private fun updateMarkerFlags() { markers.values.forEach { applyMarkerFlags(it) } }
+
+    private fun handleDrag(key: Int, event: MotionEvent): Boolean {
+        val marker = markers[key] ?: return false
+        val p = marker.params
         when (event.action) {
-            MotionEvent.ACTION_DOWN -> {
-                moved = false
-                dragStartX = event.rawX; dragStartY = event.rawY
-                startWindowX = params.x; startWindowY = params.y
-                return true
-            }
+            MotionEvent.ACTION_DOWN -> { marker.view.tag = floatArrayOf(event.rawX, event.rawY, p.x.toFloat(), p.y.toFloat()); return true }
             MotionEvent.ACTION_MOVE -> {
-                if (!dotLocked) {
-                    val dx = (event.rawX - dragStartX).toInt()
-                    val dy = (event.rawY - dragStartY).toInt()
-                    if (kotlin.math.abs(dx) + kotlin.math.abs(dy) > 4) moved = true
-                    params.x = (startWindowX + dx).coerceIn(0, screenW - params.width)
-                    params.y = (startWindowY + dy).coerceIn(0, screenH - params.height)
-                    try { windowManager.updateViewLayout(dotView, params) } catch (_: Exception) {}
-                }
-                return true
+                if (!locked) {
+                    val a = marker.view.tag as? FloatArray ?: return true
+                    p.x = (a[2] + event.rawX - a[0]).toInt().coerceIn(0, screenW - p.width)
+                    p.y = (a[3] + event.rawY - a[1]).toInt().coerceIn(0, screenH - p.height)
+                    try { wm.updateViewLayout(marker.view, p) } catch (_: Exception) {}
+                }; return true
             }
             MotionEvent.ACTION_UP -> {
-                if (moved && !dotLocked) {
-                    val x = (params.x + params.width / 2).coerceIn(0, screenW - 1)
-                    val y = (params.y + params.height / 2).coerceIn(0, screenH - 1)
-                    getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-                        .putInt("k${selectedKey}_x", x).putInt("k${selectedKey}_y", y).apply()
-                    sendBroadcast(Intent(ACTION_DOT_POSITION).setPackage(packageName)
-                        .putExtra(EXTRA_KEY, selectedKey).putExtra(EXTRA_X, x).putExtra(EXTRA_Y, y))
-                }
+                if (!locked) getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                    .putInt("k${key}_x", p.x + p.width / 2).putInt("k${key}_y", p.y + p.height / 2).apply()
                 return true
             }
         }
         return true
     }
 
-    private fun updateDotAppearance() {
-        dotView?.alpha = if (dotLocked) 0.72f else 1f
-        dotView?.background = GradientDrawable().apply {
-            shape = GradientDrawable.OVAL
-            setColor(if (dotLocked) 0xffd97706.toInt() else 0xff087f8c.toInt())
-            setStroke((2 * resources.displayMetrics.density).toInt().coerceAtLeast(1), Color.WHITE)
-        }
-    }
-
-    private fun removeDot() {
-        dotView?.let { try { windowManager.removeView(it) } catch (_: Exception) {} }
-        dotView = null; dotParams = null
+    private fun removeMarker(key: Int) {
+        markers.remove(key)?.let { try { wm.removeView(it.view) } catch (_: Exception) {} }
     }
 
     private fun parse(line: String) {
-        val match = Regex("^(PRESS|REPEAT|RELEASE)(\\d+)$").matchEntire(line) ?: return
-        val kind = match.groupValues[1]
-        val key = match.groupValues[2].toIntOrNull() ?: return
-        if (key !in 0..30) return
-        when (kind) {
-            "PRESS" -> onPress(key)
-            "REPEAT" -> Unit
-            "RELEASE" -> onRelease(key)
-        }
+        val m = Regex("^(PRESS|REPEAT|RELEASE)(\\d+)$").matchEntire(line) ?: return
+        val key = m.groupValues[2].toIntOrNull()?.takeIf { it in 0..30 } ?: return
+        when (m.groupValues[1]) { "PRESS" -> onPress(key); "RELEASE" -> onRelease(key) }
     }
 
     private fun onPress(key: Int) {
         onRelease(key)
         val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
         if (!prefs.getBoolean("k${key}_on", false)) return
-        updateScreenBounds()
-        val x = prefs.getInt("k${key}_x", 500).coerceIn(0, screenW - 1)
-        val y = prefs.getInt("k${key}_y", 500).coerceIn(0, screenH - 1)
-        tap(x, y)
-        if (dotVisible && key == selectedKey) flashDot()
+        screenW = resources.displayMetrics.widthPixels.coerceAtLeast(1)
+        screenH = resources.displayMetrics.heightPixels.coerceAtLeast(1)
+        val x = prefs.getInt("k${key}_x", screenW / 2).coerceIn(0, screenW - 1)
+        val y = prefs.getInt("k${key}_y", screenH / 2).coerceIn(0, screenH - 1)
+        tap(x, y, key)
         if (prefs.getBoolean("k${key}_continuous", false)) {
-            val hold = prefs.getInt("k${key}_hold", 400).coerceIn(150, 5000)
-            lateinit var repeat: Runnable
-            repeat = object : Runnable {
+            val repeat = object : Runnable {
                 override fun run() {
                     if (!active.containsKey(key)) return
-                    val interval = prefs.getInt("k${key}_interval", 120).coerceIn(80, 3000)
-                    tap(x, y)
-                    if (dotVisible && key == selectedKey) flashDot()
-                    handler.postDelayed(this, interval.toLong())
+                    tap(x, y, key)
+                    handler.postDelayed(this, prefs.getInt("k${key}_interval", 120).coerceIn(80, 3000).toLong())
                 }
             }
             active[key] = repeat
-            handler.postDelayed(repeat, hold.toLong())
+            handler.postDelayed(repeat, prefs.getInt("k${key}_hold", 400).coerceIn(150, 5000).toLong())
         } else active[key] = null
     }
 
-    private fun flashDot() {
-        val view = dotView ?: return
-        view.animate().cancel()
-        view.alpha = 1f
-        view.scaleX = 1.35f; view.scaleY = 1.35f
-        view.animate().alpha(0.35f).scaleX(1f).scaleY(1f).setDuration(180).withEndAction {
-            view.alpha = if (dotLocked) 0.72f else 1f
-        }.start()
+    private fun tap(x: Int, y: Int, key: Int) {
+        val marker = markers[key]
+        marker?.let {
+            it.view.animate().cancel(); it.view.alpha = 1f
+            it.view.animate().scaleX(1.4f).scaleY(1.4f).alpha(0.35f).setDuration(130)
+                .withEndAction { it.view.animate().scaleX(1f).scaleY(1f).alpha(if (locked) 0.78f else 1f).setDuration(130).start() }.start()
+            // Make the marker transparent to touch while the injected tap is dispatched.
+            it.params.flags = it.params.flags or WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE
+            try { wm.updateViewLayout(it.view, it.params) } catch (_: Exception) {}
+        }
+        val path = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
+        val gesture = GestureDescription.Builder()
+            .addStroke(GestureDescription.StrokeDescription(path, 0, 70)).build()
+        val accepted = dispatchGesture(gesture, object : GestureResultCallback() {
+            override fun onCompleted(gestureDescription: GestureDescription?) { restoreMarkerTouch(key) }
+            override fun onCancelled(gestureDescription: GestureDescription?) { restoreMarkerTouch(key) }
+        }, handler)
+        if (!accepted) restoreMarkerTouch(key)
+    }
+
+    private fun restoreMarkerTouch(key: Int) {
+        val marker = markers[key] ?: return
+        handler.postDelayed({ if (markers[key] === marker) applyMarkerFlags(marker) }, 180)
     }
 
     private fun onRelease(key: Int) { active.remove(key)?.let { it?.let(handler::removeCallbacks) } }
-
-    private fun tap(x: Int, y: Int) {
-        val path = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
-        val gesture = GestureDescription.Builder().addStroke(GestureDescription.StrokeDescription(path, 0, 45)).build()
-        dispatchGesture(gesture, null, null)
-    }
-
-    private fun stopAll() {
-        active.values.forEach { it?.let(handler::removeCallbacks) }
-        active.clear()
-    }
+    private fun stopAll() { active.values.forEach { it?.let(handler::removeCallbacks) }; active.clear() }
+    private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt().coerceAtLeast(1)
 
     override fun onDestroy() {
         try { unregisterReceiver(receiver) } catch (_: Exception) {}
-        stopAll(); removeDot(); super.onDestroy()
+        stopAll(); markers.keys.toList().forEach { removeMarker(it) }; super.onDestroy()
     }
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
     override fun onInterrupt() { stopAll() }
