@@ -12,6 +12,7 @@ import java.io.InputStreamReader
 import java.net.InetSocketAddress
 import java.net.Socket
 import java.net.SocketTimeoutException
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 class WifiReaderService : Service() {
@@ -24,7 +25,8 @@ class WifiReaderService : Service() {
         private const val NOTIFICATION_ID = 42
         private const val DEFAULT_HOST = "192.168.100.194"
         private const val DEFAULT_PORT = 3333
-        private const val HEARTBEAT_INTERVAL_MS = 5000L
+        private const val IP_CHECK_INTERVAL_MS = 5000L
+        private const val PING_TIMEOUT_MS = 1800L
     }
 
     private val running = AtomicBoolean(false)
@@ -78,6 +80,32 @@ class WifiReaderService : Service() {
             .putExtra("message", message).putExtra("connected", connected))
     }
 
+
+    // Check ESP8266 presence using ICMP with a strict timeout.
+    private fun isHostReachable(host: String): Boolean {
+        val process = try {
+            ProcessBuilder("ping", "-c", "1", "-W", "1", host)
+                .redirectErrorStream(true)
+                .start()
+        } catch (error: Exception) {
+            Log.e("RemoteClick", "Cannot start system ping", error)
+            return false
+        }
+
+        return try {
+            if (!process.waitFor(PING_TIMEOUT_MS, TimeUnit.MILLISECONDS)) {
+                process.destroyForcibly()
+                false
+            } else {
+                process.exitValue() == 0
+            }
+        } catch (error: Exception) {
+            process.destroyForcibly()
+            Log.w("RemoteClick", "Ping check failed", error)
+            false
+        }
+    }
+
     private fun readTcp(host: String, port: Int) {
         try {
             while (running.get() && !Thread.currentThread().isInterrupted) {
@@ -92,8 +120,7 @@ class WifiReaderService : Service() {
                         Log.i("RemoteClick", "Wi-Fi TCP connected to $host:$port")
                         broadcastStatus("Wi-Fi đã kết nối $host:$port. Đang chờ remote.", true)
                         socket.soTimeout = 1000
-                        val output = socket.getOutputStream()
-                        var lastHeartbeat = System.currentTimeMillis()
+                        var lastIpCheck = System.currentTimeMillis()
                         BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.US_ASCII)).use { reader ->
                             while (running.get() && !Thread.currentThread().isInterrupted) {
                                 try {
@@ -107,15 +134,15 @@ class WifiReaderService : Service() {
                                         Log.w("RemoteClick", "Ignored invalid Wi-Fi line: [$value]")
                                     }
                                 } catch (_: SocketTimeoutException) {
-                                    // ESP8266 does not implement PONG. Send a small TCP payload;
-                                    // the peer TCP stack must ACK it. A dead/rebooted peer causes
-                                    // a socket error, then the outer loop reconnects automatically.
                                     val now = System.currentTimeMillis()
-                                    if (now - lastHeartbeat >= HEARTBEAT_INTERVAL_MS) {
-                                        output.write("PING\\n".toByteArray(Charsets.US_ASCII))
-                                        output.flush()
-                                        lastHeartbeat = now
-                                        Log.d("RemoteClick", "Wi-Fi heartbeat sent")
+                                    if (now - lastIpCheck >= IP_CHECK_INTERVAL_MS) {
+                                        lastIpCheck = now
+                                        val reachable = isHostReachable(host)
+                                        Log.i("RemoteClick", "ESP8266 IP check " + host + ": " + if (reachable) "REACHABLE" else "UNREACHABLE")
+                                        if (!reachable) {
+                                            broadcastStatus("Không tìm thấy ESP8266 tại " + host + ". Đang kết nối lại...", false)
+                                            break
+                                        }
                                     }
                                 }
                             }
