@@ -1,1 +1,1 @@
-Trigger CI after correcting Android SDK setup.
+Trigger CI after fixing Java/Kotlin JVM target compatibility.
