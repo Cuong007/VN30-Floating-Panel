@@ -110,10 +110,19 @@ class MainActivity : Activity() {
             text = "Bật key để tạo chấm. Kéo chấm đến vị trí click, sau đó khóa để tránh di chuyển nhầm. Chấm nhấp nháy khi nhận lệnh click."
             textSize = 12f; setPadding(0, 6, 0, 6)
         })
-        val scroll = ScrollView(this)
+        // Put the entire screen inside one ScrollView so connection controls,
+        // profile actions, global controls and all 31 key rows are reachable.
         rows = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        scroll.addView(rows); outer.addView(scroll, LinearLayout.LayoutParams(-1, 0, 1f))
-        setContentView(outer); loadRows()
+        outer.addView(rows)
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            addView(outer, ScrollView.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                LinearLayout.LayoutParams.WRAP_CONTENT
+            ))
+        }
+        setContentView(scroll)
+        loadRows()
     }
 
     private data class KeyRow(val enabled: CheckBox, val mode: Spinner, val interval: EditText, val hold: EditText)
