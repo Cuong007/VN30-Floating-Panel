@@ -427,7 +427,7 @@ class MainActivity : Activity() {
             }
         }
         data.put("dotSize", dotSize); data.put("dotsVisible", dotsVisible); data.put("dotsLocked", dotsLocked)
-        data.put("format", "RemoteClickProfile"); data.put("version", 1)
+        data.put("format", "RemoteClickProfile"); data.put("version", 2)
         return data
     }
 
@@ -496,7 +496,6 @@ class MainActivity : Activity() {
         }
         editor.apply()
         rowViews.forEachIndexed { i, row ->
-            row.enabled.isChecked = data.optBoolean("k${i}_on", false)
             val count = data.optInt("k${i}_multi_count", 1).coerceIn(1, 10)
             row.mode.setSelection(when {
                 count > 1 -> 2
@@ -504,6 +503,7 @@ class MainActivity : Activity() {
                 else -> 0
             })
             row.multi.text = "${count}×"
+            row.enabled.isChecked = data.optBoolean("k${i}_on", false)
             row.interval.setText(data.optInt("k${i}_interval", 120).toString())
             row.hold.setText(data.optInt("k${i}_hold", 400).toString())
         }
