@@ -236,14 +236,14 @@ class MainActivity : Activity() {
                                 (address ushr 24) and 255, (address ushr 16) and 255,
                                 (address ushr 8) and 255, address and 255
                             )
-                            completion.submit<String> {
+                            completion.submit(java.util.concurrent.Callable {
                                 try {
                                     Socket().use { socket ->
                                         socket.connect(InetSocketAddress(target, 3333), 350)
                                     }
                                     target
                                 } catch (_: Exception) { "" }
-                            }
+                            })
                             submitted++
                         }
                         address++
