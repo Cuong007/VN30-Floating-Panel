@@ -68,7 +68,7 @@ class MainActivity : Activity() {
             setOnSeekBarChangeListener(object : SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(seekBar: SeekBar?, progress: Int, fromUser: Boolean) {
                     dotSize = progress + 24
-                    broadcast(RemoteAccessibilityService.ACTION_DOT_SIZE, dotSize)
+                    sendBroadcast(Intent(RemoteAccessibilityService.ACTION_DOT_SIZE).setPackage(packageName).putExtra(RemoteAccessibilityService.EXTRA_VALUE, dotSize))
                 }
                 override fun onStartTrackingTouch(seekBar: SeekBar?) {}
                 override fun onStopTrackingTouch(seekBar: SeekBar?) {}
