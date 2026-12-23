@@ -18,6 +18,7 @@ class WifiReaderService : Service() {
     companion object {
         const val EXTRA_HOST = "host"
         const val EXTRA_PORT = "port"
+        const val ACTION_WIFI_STATUS = "vn.remoteclick.WIFI_STATUS"
         private const val CHANNEL = "remote_wifi"
         private const val NOTIFICATION_ID = 42
     }
@@ -47,6 +48,11 @@ class WifiReaderService : Service() {
         return START_NOT_STICKY
     }
 
+    private fun broadcastStatus(message: String, connected: Boolean) {
+        sendBroadcast(Intent(ACTION_WIFI_STATUS).setPackage(packageName)
+            .putExtra("message", message).putExtra("connected", connected))
+    }
+
     private fun readTcp(host: String, port: Int) {
         try {
             while (running.get() && !Thread.currentThread().isInterrupted) {
@@ -56,15 +62,20 @@ class WifiReaderService : Service() {
                         socket.tcpNoDelay = true
                         socket.keepAlive = true
                         socket.connect(InetSocketAddress(host, port), 5000)
+                        Log.i("RemoteClick", "Wi-Fi TCP connected to $host:$port")
+                        broadcastStatus("Wi-Fi đã kết nối $host:$port. Đang chờ remote.", true)
                         socket.soTimeout = 1000
                         BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.US_ASCII)).use { reader ->
                             while (running.get() && !Thread.currentThread().isInterrupted) {
                                 try {
                                     val line = reader.readLine() ?: break
                                     val value = line.trim()
+                                    Log.i("RemoteClick", "Wi-Fi TCP RX: [$value]")
                                     if (value.matches(Regex("(PRESS|REPEAT|RELEASE)\\d+"))) {
                                         sendBroadcast(Intent(RemoteAccessibilityService.ACTION_SERIAL)
-                                            .setPackage(packageName).putExtra("line", value))
+                                            .setPackage(packageName).putExtra("line", value).putExtra("source", "Wi-Fi"))
+                                    } else if (value.isNotEmpty()) {
+                                        Log.w("RemoteClick", "Ignored invalid Wi-Fi line: [$value]")
                                     }
                                 } catch (_: SocketTimeoutException) {
                                     // Keep the connection responsive to stop requests.
@@ -73,15 +84,20 @@ class WifiReaderService : Service() {
                         }
                     }
                 } catch (error: Exception) {
-                    if (running.get()) Log.w("RemoteClick", "Wi-Fi link lost; reconnecting", error)
+                    if (running.get()) {
+                        Log.w("RemoteClick", "Wi-Fi link lost; reconnecting", error)
+                        broadcastStatus("Mất kết nối Wi-Fi: ${error.message}. Đang thử kết nối lại...", false)
+                    }
                 } finally {
                     activeSocket = null
+                    if (running.get()) broadcastStatus("ESP8266 đã đóng kết nối. Đang thử kết nối lại...", false)
                 }
                 if (running.get()) try { Thread.sleep(1500) } catch (_: InterruptedException) { break }
             }
         } finally {
             activeSocket = null
             running.set(false)
+            broadcastStatus("Đã dừng nhận Wi-Fi.", false)
             stopSelf()
         }
     }
