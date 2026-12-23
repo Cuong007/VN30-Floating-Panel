@@ -32,6 +32,7 @@ class MainActivity : Activity() {
     private var dotsLocked = false
     private var dotSize = 48
     private var pendingExportJson: String? = null
+    private var isApplyingProfile = false
     private val discoveryRunning = AtomicBoolean(false)
     private lateinit var wifiHost: EditText
     private lateinit var wifiPort: EditText
@@ -320,7 +321,7 @@ class MainActivity : Activity() {
             val line = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL; gravity = Gravity.CENTER_VERTICAL; setPadding(0, 2, 0, 2) }
             val enabled = CheckBox(this).apply {
                 text = "key$n"; isChecked = prefs.getBoolean("k${n}_on", false); textSize = 12f; minWidth = 100
-                setOnCheckedChangeListener { _, _ -> saveRows(); refreshDots() }
+                setOnCheckedChangeListener { _, _ -> if (!isApplyingProfile) { saveRows(); refreshDots() } }
             }
             val mode = Spinner(this).apply {
                 adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, listOf("Một lần", "Giữ", "Nhiều lần"))
@@ -495,6 +496,7 @@ class MainActivity : Activity() {
             }
         }
         editor.apply()
+        isApplyingProfile = true
         rowViews.forEachIndexed { i, row ->
             val count = data.optInt("k${i}_multi_count", 1).coerceIn(1, 10)
             row.mode.setSelection(when {
@@ -507,6 +509,7 @@ class MainActivity : Activity() {
             row.interval.setText(data.optInt("k${i}_interval", 120).toString())
             row.hold.setText(data.optInt("k${i}_hold", 400).toString())
         }
+        isApplyingProfile = false
         dotSize = data.optInt("dotSize", dotSize).coerceIn(24, 96)
         dotsVisible = data.optBoolean("dotsVisible", true); dotsLocked = data.optBoolean("dotsLocked", false)
         broadcast(RemoteAccessibilityService.ACTION_DOT_LOCK, dotsLocked)
