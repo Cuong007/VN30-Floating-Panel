@@ -5,6 +5,14 @@ import android.app.AlertDialog
 import android.app.PendingIntent
 import android.content.*
 import android.hardware.usb.UsbManager
+import android.net.wifi.WifiManager
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.util.concurrent.CompletionService
+import java.util.concurrent.ExecutorCompletionService
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 import android.os.Bundle
 import java.io.BufferedReader
 import java.io.InputStreamReader
@@ -24,6 +32,7 @@ class MainActivity : Activity() {
     private var dotsLocked = false
     private var dotSize = 48
     private var pendingExportJson: String? = null
+    private val discoveryRunning = AtomicBoolean(false)
     private lateinit var wifiHost: EditText
     private lateinit var wifiPort: EditText
 
@@ -101,6 +110,7 @@ class MainActivity : Activity() {
             status.text = "Đã ngắt Wi-Fi. Tự kết nối khi mở app đã tắt."
         }, LinearLayout.LayoutParams(0, -2, 1f))
         outer.addView(wifiButtons)
+        outer.addView(makeButton("TÌM ESP8266 TRÊN WI-FI" ) { discoverEsp8266(connectWhenFound = true) })
         outer.addView(makeButton("MỞ CÀI ĐẶT TRỢ NĂNG") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) })
         val global = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         global.addView(makeButton("KHÓA TẤT CẢ") { dotsLocked = true; broadcast(RemoteAccessibilityService.ACTION_DOT_LOCK, true) }, LinearLayout.LayoutParams(0, -2, 1f))
@@ -176,7 +186,103 @@ class MainActivity : Activity() {
         if (host.isBlank() || port !in 1..65535) return
         wifiHost.setText(host)
         wifiPort.setText(port.toString())
-        startWifiService(host, port)
+        status.text = "Đang kiểm tra ESP8266 tại $host:$port..."
+        // Search the current LAN on launch. This also recovers automatically
+        // when the router assigns the ESP8266 a different DHCP address.
+        discoverEsp8266(connectWhenFound = true)
+    }
+
+    private fun discoverEsp8266(connectWhenFound: Boolean) {
+        if (!discoveryRunning.compareAndSet(false, true)) {
+            status.text = "Đang tìm ESP8266, vui lòng chờ..."
+            return
+        }
+        status.text = "Đang quét mạng Wi-Fi để tìm ESP8266 (cổng 3333)..."
+        Thread({
+            var found: String? = null
+            var errorMessage: String? = null
+            try {
+                val wifi = applicationContext.getSystemService(WIFI_SERVICE) as WifiManager
+                val dhcp = wifi.dhcpInfo
+                val localIp = dhcp.ipAddress
+                val mask = if (dhcp.netmask != 0) dhcp.netmask else 0x00FFFFFF
+                if (localIp == 0) throw IllegalStateException("Tablet chưa kết nối Wi-Fi.")
+                fun littleEndianToNetwork(value: Int): Long {
+                    val b0 = value and 0xff
+                    val b1 = (value ushr 8) and 0xff
+                    val b2 = (value ushr 16) and 0xff
+                    val b3 = (value ushr 24) and 0xff
+                    return ((b0.toLong() shl 24) or (b1.toLong() shl 16) or
+                        (b2.toLong() shl 8) or b3.toLong()) and 0xffffffffL
+                }
+                val ip = littleEndianToNetwork(localIp)
+                val netmask = littleEndianToNetwork(mask)
+                val network = ip and netmask
+                val broadcast = network or (netmask xor 0xffffffffL)
+                val hostCount = broadcast - network - 1
+                if (hostCount <= 0 || hostCount > 1022) {
+                    throw IllegalStateException("Mạng Wi-Fi có dải địa chỉ không phù hợp để quét tự động.")
+                }
+                val pool = Executors.newFixedThreadPool(32)
+                try {
+                    val completion: CompletionService<String> = ExecutorCompletionService(pool)
+                    var submitted = 0
+                    var completed = 0
+                    var address = network + 1
+                    while (address < broadcast) {
+                        if (address != ip) {
+                            val target = "%d.%d.%d.%d".format(
+                                (address ushr 24) and 255, (address ushr 16) and 255,
+                                (address ushr 8) and 255, address and 255
+                            )
+                            completion.submit<String> {
+                                try {
+                                    Socket().use { socket ->
+                                        socket.connect(InetSocketAddress(target, 3333), 350)
+                                    }
+                                    target
+                                } catch (_: Exception) { "" }
+                            }
+                            submitted++
+                        }
+                        address++
+                    }
+                    val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(12)
+                    while (completed < submitted && System.nanoTime() < deadline && found == null) {
+                        val remaining = deadline - System.nanoTime()
+                        val task = completion.poll(remaining, TimeUnit.NANOSECONDS) ?: break
+                        completed++
+                        val candidate = try { task.get() } catch (_: Exception) { "" }
+                        if (candidate.isNotBlank()) found = candidate
+                    }
+                } finally {
+                    pool.shutdownNow()
+                }
+                if (found == null) errorMessage = "Không tìm thấy thiết bị mở cổng 3333. Hãy kiểm tra ESP8266 và tablet cùng mạng Wi-Fi."
+            } catch (e: Exception) {
+                errorMessage = e.message ?: "Không thể quét mạng Wi-Fi."
+            } finally {
+                discoveryRunning.set(false)
+            }
+            runOnUiThread {
+                if (isFinishing || isDestroyed) return@runOnUiThread
+                if (found != null) {
+                    val host = found!!
+                    wifiHost.setText(host)
+                    val port = wifiPort.text.toString().toIntOrNull()?.takeIf { it in 1..65535 } ?: 3333
+                    wifiPort.setText(port.toString())
+                    status.text = "Đã tìm thấy ESP8266: $host:$port"
+                    getSharedPreferences("remote_link", MODE_PRIVATE).edit()
+                        .putString("host", host).putInt("port", port).putBoolean("auto_connect", true).apply()
+                    if (connectWhenFound) {
+                        stopService(Intent(this, UsbReaderService::class.java))
+                        startWifiService(host, port)
+                    }
+                } else {
+                    status.text = errorMessage ?: "Không tìm thấy ESP8266."
+                }
+            }
+        }, "RemoteClickDiscovery").start()
     }
 
     private fun startWifiService(host: String, port: Int) {
