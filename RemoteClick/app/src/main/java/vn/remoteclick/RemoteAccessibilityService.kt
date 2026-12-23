@@ -60,52 +60,56 @@ class RemoteAccessibilityService : AccessibilityService() {
         refreshMarkers()
     }
 
+    private fun markerLabel(id: Int): String {
+        val key = id / 10; val index = id % 10
+        return if (getSharedPreferences(PREFS, MODE_PRIVATE).getInt("k${key}_multi_count", 1) > 1) "$key${(97 + index).toChar()}" else key.toString()
+    }
+    private fun coordKey(id: Int, axis: String): String {
+        val key = id / 10; val index = id % 10
+        return if (index == 0) "k${key}_$axis" else "k${key}_${(97 + index).toChar()}_$axis"
+    }
     private fun refreshMarkers() {
         if (!::wm.isInitialized) return
         val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
-        val enabled = (0..30).filter { prefs.getBoolean("k${it}_on", false) }
-        (markers.keys - enabled.toSet()).forEach { removeMarker(it) }
+        val ids = (0..30).filter { prefs.getBoolean("k${it}_on", false) }.flatMap { key ->
+            (0 until prefs.getInt("k${key}_multi_count", 1).coerceIn(1, 10)).map { key * 10 + it }
+        }
+        (markers.keys - ids.toSet()).forEach { removeMarker(it) }
         if (!visible) { markers.keys.toList().forEach { removeMarker(it) }; return }
         screenW = resources.displayMetrics.widthPixels.coerceAtLeast(1)
         screenH = resources.displayMetrics.heightPixels.coerceAtLeast(1)
-        enabled.forEach { key ->
-            val existing = markers[key]
-            if (existing == null) addMarker(key) else {
-                existing.view.text = key.toString()
-                existing.params.width = dp(dotSizeDp); existing.params.height = dp(dotSizeDp)
-                try { wm.updateViewLayout(existing.view, existing.params) } catch (_: Exception) {}
-                applyMarkerFlags(existing)
+        ids.forEach { id ->
+            val marker = markers[id]
+            if (marker == null) addMarker(id) else {
+                marker.view.text = markerLabel(id)
+                marker.params.width = dp(dotSizeDp); marker.params.height = dp(dotSizeDp)
+                try { wm.updateViewLayout(marker.view, marker.params) } catch (_: Exception) {}
+                applyMarkerFlags(marker)
             }
         }
     }
-
-    private fun addMarker(key: Int) {
-        val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
-        val size = dp(dotSizeDp)
-        val defaultX = (screenW * (0.25f + (key % 5) * 0.1f)).toInt()
-        val defaultY = (screenH * (0.25f + (key / 5) * 0.07f)).toInt()
-        val storedX = prefs.getInt("k${key}_x", -1)
-        val storedY = prefs.getInt("k${key}_y", -1)
-        // 500/500 was the legacy manual-coordinate default; fan these markers out on first upgrade.
-        val legacyDefault = storedX == 500 && storedY == 500
-        val x = (if (storedX < 0 || legacyDefault) defaultX else storedX).coerceIn(0, screenW - 1)
-        val y = (if (storedY < 0 || legacyDefault) defaultY else storedY).coerceIn(0, screenH - 1)
-        if (storedX < 0 || legacyDefault) prefs.edit().putInt("k${key}_x", x).putInt("k${key}_y", y).apply()
+    private fun addMarker(id: Int) {
+        val key = id / 10; val index = id % 10
+        val prefs = getSharedPreferences(PREFS, MODE_PRIVATE); val size = dp(dotSizeDp)
+        val defaultX = (screenW * (0.25f + (key % 5) * 0.1f + index * 0.018f)).toInt()
+        val defaultY = (screenH * (0.25f + (key / 5) * 0.07f + index * 0.018f)).toInt()
+        val xKey = coordKey(id, "x"); val yKey = coordKey(id, "y")
+        val oldX = prefs.getInt(xKey, -1); val oldY = prefs.getInt(yKey, -1)
+        val x = (if (oldX < 0 || (index == 0 && oldX == 500 && oldY == 500)) defaultX else oldX).coerceIn(0, screenW - 1)
+        val y = (if (oldY < 0 || (index == 0 && oldX == 500 && oldY == 500)) defaultY else oldY).coerceIn(0, screenH - 1)
+        if (oldX < 0 || (index == 0 && oldX == 500 && oldY == 500)) prefs.edit().putInt(xKey, x).putInt(yKey, y).apply()
         val view = TextView(this).apply {
-            text = key.toString(); textSize = 12f; gravity = Gravity.CENTER
-            setTextColor(Color.WHITE); elevation = dp(8).toFloat()
-            background = markerBackground()
-            setOnTouchListener { _, e -> handleDrag(key, e) }
+            text = markerLabel(id); textSize = 12f; gravity = Gravity.CENTER
+            setTextColor(Color.WHITE); elevation = dp(8).toFloat(); background = markerBackground()
+            setOnTouchListener { _, e -> handleDrag(id, e) }
         }
-        val params = WindowManager.LayoutParams(size, size,
-            WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
+        val params = WindowManager.LayoutParams(size, size, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
             WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
             PixelFormat.TRANSLUCENT).apply {
             gravity = Gravity.TOP or Gravity.START
             this.x = (x - size / 2).coerceAtLeast(0); this.y = (y - size / 2).coerceAtLeast(0)
         }
-        try { wm.addView(view, params); val marker = Marker(view, params); markers[key] = marker; applyMarkerFlags(marker) }
-        catch (_: Exception) {}
+        try { wm.addView(view, params); val marker = Marker(view, params); markers[id] = marker; applyMarkerFlags(marker) } catch (_: Exception) {}
     }
 
     private fun markerBackground() = GradientDrawable().apply {
@@ -139,7 +143,7 @@ class RemoteAccessibilityService : AccessibilityService() {
             }
             MotionEvent.ACTION_UP -> {
                 if (!locked) getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-                    .putInt("k${key}_x", p.x + p.width / 2).putInt("k${key}_y", p.y + p.height / 2).apply()
+                    .putInt(coordKey(key, "x"), p.x + p.width / 2).putInt(coordKey(key, "y"), p.y + p.height / 2).apply()
                 return true
             }
         }
@@ -163,6 +167,8 @@ class RemoteAccessibilityService : AccessibilityService() {
         if (!prefs.getBoolean("k${key}_on", false)) return
         screenW = resources.displayMetrics.widthPixels.coerceAtLeast(1)
         screenH = resources.displayMetrics.heightPixels.coerceAtLeast(1)
+        val count = prefs.getInt("k${key}_multi_count", 1).coerceIn(1, 10)
+        if (count > 1) { runMultiClick(key, 0, count); return }
         val x = prefs.getInt("k${key}_x", screenW / 2).coerceIn(0, screenW - 1)
         val y = prefs.getInt("k${key}_y", screenH / 2).coerceIn(0, screenH - 1)
         tap(x, y, key)
@@ -179,7 +185,21 @@ class RemoteAccessibilityService : AccessibilityService() {
         } else active[key] = null
     }
 
-    private fun tap(x: Int, y: Int, key: Int) {
+    private fun runMultiClick(key: Int, index: Int, count: Int) {
+        if (index >= count || !active.containsKey(key)) { active.remove(key); return }
+        val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
+        val delay = prefs.getInt("k${key}_multi_delay_$index", if (index == 0) 100 else 500).coerceIn(0, 60000).toLong()
+        val task = Runnable {
+            if (!active.containsKey(key)) return@Runnable
+            val id = key * 10 + index
+            val x = prefs.getInt(coordKey(id, "x"), prefs.getInt("k${key}_x", screenW / 2)).coerceIn(0, screenW - 1)
+            val y = prefs.getInt(coordKey(id, "y"), prefs.getInt("k${key}_y", screenH / 2)).coerceIn(0, screenH - 1)
+            tap(x, y, id) { if (active.containsKey(key)) runMultiClick(key, index + 1, count) }
+        }
+        active[key] = task; handler.postDelayed(task, delay)
+    }
+
+    private fun tap(x: Int, y: Int, key: Int, onFinished: (() -> Unit)? = null) {
         val marker = markers[key]
         marker?.let {
             it.view.animate().cancel(); it.view.alpha = 1f
@@ -195,16 +215,16 @@ class RemoteAccessibilityService : AccessibilityService() {
         // Wait briefly for WindowManager to apply NOT_TOUCHABLE to the marker before injecting the tap.
         handler.postDelayed({
             val accepted = dispatchGesture(gesture, object : GestureResultCallback() {
-                override fun onCompleted(gestureDescription: GestureDescription?) { restoreMarkerTouch(key) }
-                override fun onCancelled(gestureDescription: GestureDescription?) { restoreMarkerTouch(key) }
+                override fun onCompleted(gestureDescription: GestureDescription?) { restoreMarkerTouch(key); onFinished?.invoke() }
+                override fun onCancelled(gestureDescription: GestureDescription?) { restoreMarkerTouch(key); onFinished?.invoke() }
             }, handler)
             if (!accepted) {
                 handler.postDelayed({
                     val retry = dispatchGesture(gesture, object : GestureResultCallback() {
-                        override fun onCompleted(gestureDescription: GestureDescription?) { restoreMarkerTouch(key) }
-                        override fun onCancelled(gestureDescription: GestureDescription?) { restoreMarkerTouch(key) }
+                        override fun onCompleted(gestureDescription: GestureDescription?) { restoreMarkerTouch(key); onFinished?.invoke() }
+                        override fun onCancelled(gestureDescription: GestureDescription?) { restoreMarkerTouch(key); onFinished?.invoke() }
                     }, handler)
-                    if (!retry) restoreMarkerTouch(key)
+                    if (!retry) { restoreMarkerTouch(key); onFinished?.invoke() }
                 }, 100)
             }
         }, 50)
