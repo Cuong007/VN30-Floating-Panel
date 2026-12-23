@@ -24,6 +24,8 @@ class MainActivity : Activity() {
     private var dotsLocked = false
     private var dotSize = 48
     private var pendingExportJson: String? = null
+    private lateinit var wifiHost: EditText
+    private lateinit var wifiPort: EditText
 
     private val permissionReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -56,6 +58,23 @@ class MainActivity : Activity() {
         usb.addView(makeButton("KẾT NỐI USB") { connectUsb() }, LinearLayout.LayoutParams(0, -2, 1f))
         usb.addView(makeButton("NGẮT USB") { stopService(Intent(this, UsbReaderService::class.java)); status.text = "Đã yêu cầu ngắt USB." }, LinearLayout.LayoutParams(0, -2, 1f))
         outer.addView(usb)
+        outer.addView(TextView(this).apply { text = "KẾT NỐI WI-FI ESP8266"; textSize = 16f; setPadding(0, 12, 0, 4) })
+        val wifiAddress = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        wifiHost = EditText(this).apply {
+            hint = "IP ESP8266 (ví dụ 192.168.1.50)"; setSingleLine(true); textSize = 13f
+            setText(getSharedPreferences("remote_link", MODE_PRIVATE).getString("host", "192.168.1.50"))
+        }
+        wifiPort = EditText(this).apply {
+            hint = "Cổng"; setSingleLine(true); textSize = 13f; inputType = android.text.InputType.TYPE_CLASS_NUMBER
+            setText(getSharedPreferences("remote_link", MODE_PRIVATE).getInt("port", 8266).toString())
+        }
+        wifiAddress.addView(wifiHost, LinearLayout.LayoutParams(0, -2, 3f))
+        wifiAddress.addView(wifiPort, LinearLayout.LayoutParams(0, -2, 1f))
+        outer.addView(wifiAddress)
+        val wifiButtons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        wifiButtons.addView(makeButton("KẾT NỐI WI-FI") { connectWifi() }, LinearLayout.LayoutParams(0, -2, 1f))
+        wifiButtons.addView(makeButton("NGẮT WI-FI") { stopService(Intent(this, WifiReaderService::class.java)); status.text = "Đã yêu cầu ngắt Wi-Fi." }, LinearLayout.LayoutParams(0, -2, 1f))
+        outer.addView(wifiButtons)
         outer.addView(makeButton("MỞ CÀI ĐẶT TRỢ NĂNG") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) })
         val global = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         global.addView(makeButton("KHÓA TẤT CẢ") { dotsLocked = true; broadcast(RemoteAccessibilityService.ACTION_DOT_LOCK, true) }, LinearLayout.LayoutParams(0, -2, 1f))
@@ -104,7 +123,20 @@ class MainActivity : Activity() {
     }
     private fun refreshDots() { sendBroadcast(Intent(RemoteAccessibilityService.ACTION_REFRESH_DOTS).setPackage(packageName)) }
 
+    private fun connectWifi() {
+        val host = wifiHost.text.toString().trim()
+        val port = wifiPort.text.toString().toIntOrNull()?.takeIf { it in 1..65535 }
+        if (host.isBlank() || port == null) { status.text = "IP hoặc cổng Wi-Fi không hợp lệ."; return }
+        getSharedPreferences("remote_link", MODE_PRIVATE).edit().putString("host", host).putInt("port", port).apply()
+        stopService(Intent(this, UsbReaderService::class.java))
+        try {
+            startForegroundService(Intent(this, WifiReaderService::class.java).putExtra(WifiReaderService.EXTRA_HOST, host).putExtra(WifiReaderService.EXTRA_PORT, port))
+            status.text = "Đang kết nối ESP8266 tại $host:$port ..."
+        } catch (e: Exception) { status.text = "Không thể khởi động Wi-Fi: ${e.message}" }
+    }
+
     private fun connectUsb() {
+        stopService(Intent(this, WifiReaderService::class.java))
         val drivers = UsbSerialProber.getDefaultProber().findAllDrivers(usbManager)
         if (drivers.isEmpty()) { status.text = "Không tìm thấy USB-Serial. Kiểm tra OTG/CP2102 và cáp."; return }
         val device = drivers[0].device
@@ -117,7 +149,7 @@ class MainActivity : Activity() {
         try { startForegroundService(Intent(this, UsbReaderService::class.java).putExtra(UsbReaderService.EXTRA_DEVICE_ID, id)); status.text = "Đã gửi yêu cầu kết nối USB (9600 baud)." }
         catch (e: Exception) { status.text = "Không thể khởi động USB: ${e.message}" }
     }
-    private fun refreshStatus() { status.text = "USB: nhấn Kết nối USB. Trợ năng: kiểm tra trong Cài đặt." }
+    private fun refreshStatus() { status.text = "Chọn USB hoặc Wi-Fi để nhận lệnh IR. Trợ năng: kiểm tra trong Cài đặt." }
 
     private fun loadRows() {
         val prefs = getSharedPreferences(RemoteAccessibilityService.PREFS, MODE_PRIVATE)
