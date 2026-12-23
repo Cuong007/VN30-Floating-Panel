@@ -29,6 +29,8 @@ class RemoteAccessibilityService : AccessibilityService() {
     private data class Marker(val view: TextView, val params: WindowManager.LayoutParams)
     private val markers = mutableMapOf<Int, Marker>()
     private val active = mutableMapOf<Int, Runnable?>()
+    // Multi-click sequences outlive the physical remote-button RELEASE event.
+    private val multiSequences = mutableSetOf<Int>()
     private val handler = Handler(Looper.getMainLooper())
     private lateinit var wm: WindowManager
     private var visible = true
@@ -162,7 +164,8 @@ class RemoteAccessibilityService : AccessibilityService() {
     }
 
     private fun onPress(key: Int) {
-        onRelease(key)
+        // A new PRESS for this key replaces any previous sequence.
+        cancelKey(key)
         val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
         if (!prefs.getBoolean("k${key}_on", false)) return
         screenW = resources.displayMetrics.widthPixels.coerceAtLeast(1)
@@ -173,6 +176,7 @@ class RemoteAccessibilityService : AccessibilityService() {
             // A null Runnable is intentional: it represents an active sequence
             // while the first delay / gesture is being scheduled.
             active[key] = null
+            multiSequences.add(key)
             runMultiClick(key, 0, count)
             return
         }
@@ -193,7 +197,11 @@ class RemoteAccessibilityService : AccessibilityService() {
     }
 
     private fun runMultiClick(key: Int, index: Int, count: Int) {
-        if (index >= count || !active.containsKey(key)) { active.remove(key); return }
+        if (index >= count || !active.containsKey(key) || !multiSequences.contains(key)) {
+            active.remove(key)
+            multiSequences.remove(key)
+            return
+        }
         val prefs = getSharedPreferences(PREFS, MODE_PRIVATE)
         val delay = prefs.getInt("k${key}_multi_delay_$index", if (index == 0) 100 else 500).coerceIn(0, 60000).toLong()
         val task = Runnable {
@@ -242,8 +250,22 @@ class RemoteAccessibilityService : AccessibilityService() {
         handler.postDelayed({ if (markers[key] === marker) applyMarkerFlags(marker) }, 180)
     }
 
-    private fun onRelease(key: Int) { active.remove(key)?.let { it?.let(handler::removeCallbacks) } }
-    private fun stopAll() { active.values.forEach { it?.let(handler::removeCallbacks) }; active.clear() }
+    private fun cancelKey(key: Int) {
+        active.remove(key)?.let { it?.let(handler::removeCallbacks) }
+        multiSequences.remove(key)
+    }
+
+    private fun onRelease(key: Int) {
+        // One-shot and continuous actions stop on RELEASE; multi-click runs to completion.
+        if (multiSequences.contains(key)) return
+        cancelKey(key)
+    }
+
+    private fun stopAll() {
+        active.values.forEach { it?.let(handler::removeCallbacks) }
+        active.clear()
+        multiSequences.clear()
+    }
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt().coerceAtLeast(1)
 
     override fun onDestroy() {
