@@ -190,19 +190,23 @@ class RemoteAccessibilityService : AccessibilityService() {
         }
         val path = Path().apply { moveTo(x.toFloat(), y.toFloat()) }
         val gesture = GestureDescription.Builder()
-            .addStroke(GestureDescription.StrokeDescription(path, 0, 70)).build()
-        val callback = object : GestureResultCallback() {
-            override fun onCompleted(gestureDescription: GestureDescription?) { restoreMarkerTouch(key) }
-            override fun onCancelled(gestureDescription: GestureDescription?) { restoreMarkerTouch(key) }
-        }
-        // Accessibility overlays can otherwise receive the injected touch instead of the target app.
-        val accepted = dispatchGesture(gesture, callback, handler)
-        if (!accepted) {
-            handler.postDelayed({
-                val retryAccepted = dispatchGesture(gesture, callback, handler)
-                if (!retryAccepted) restoreMarkerTouch(key)
-            }, 90)
-        }
+            .addStroke(GestureDescription.StrokeDescription(path, 0, 100)).build()
+        // Wait briefly for WindowManager to apply NOT_TOUCHABLE to the marker before injecting the tap.
+        handler.postDelayed({
+            val accepted = dispatchGesture(gesture, object : GestureResultCallback() {
+                override fun onCompleted(gestureDescription: GestureDescription?) { restoreMarkerTouch(key) }
+                override fun onCancelled(gestureDescription: GestureDescription?) { restoreMarkerTouch(key) }
+            }, handler)
+            if (!accepted) {
+                handler.postDelayed({
+                    val retry = dispatchGesture(gesture, object : GestureResultCallback() {
+                        override fun onCompleted(gestureDescription: GestureDescription?) { restoreMarkerTouch(key) }
+                        override fun onCancelled(gestureDescription: GestureDescription?) { restoreMarkerTouch(key) }
+                    }, handler)
+                    if (!retry) restoreMarkerTouch(key)
+                }, 100)
+            }
+        }, 50)
     }
 
     private fun restoreMarkerTouch(key: Int) {
