@@ -45,6 +45,7 @@ class MainActivity : Activity() {
         registerReceiver(serialStatusReceiver, IntentFilter(RemoteAccessibilityService.ACTION_SERIAL), RECEIVER_NOT_EXPORTED)
         registerReceiver(wifiStatusReceiver, IntentFilter(WifiReaderService.ACTION_WIFI_STATUS), RECEIVER_NOT_EXPORTED)
         refreshStatus()
+        autoConnectWifiIfEnabled()
     }
 
     private val wifiStatusReceiver = object : BroadcastReceiver() {
@@ -83,18 +84,22 @@ class MainActivity : Activity() {
         val wifiAddress = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         wifiHost = EditText(this).apply {
             hint = "IP ESP8266 (ví dụ 192.168.1.50)"; setSingleLine(true); textSize = 13f
-            setText(getSharedPreferences("remote_link", MODE_PRIVATE).getString("host", "192.168.1.50"))
+            setText(getSharedPreferences("remote_link", MODE_PRIVATE).getString("host", "192.168.100.194"))
         }
         wifiPort = EditText(this).apply {
             hint = "Cổng"; setSingleLine(true); textSize = 13f; inputType = android.text.InputType.TYPE_CLASS_NUMBER
-            setText(getSharedPreferences("remote_link", MODE_PRIVATE).getInt("port", 8266).toString())
+            setText(getSharedPreferences("remote_link", MODE_PRIVATE).getInt("port", 3333).toString())
         }
         wifiAddress.addView(wifiHost, LinearLayout.LayoutParams(0, -2, 3f))
         wifiAddress.addView(wifiPort, LinearLayout.LayoutParams(0, -2, 1f))
         outer.addView(wifiAddress)
         val wifiButtons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
         wifiButtons.addView(makeButton("KẾT NỐI WI-FI") { connectWifi() }, LinearLayout.LayoutParams(0, -2, 1f))
-        wifiButtons.addView(makeButton("NGẮT WI-FI") { stopService(Intent(this, WifiReaderService::class.java)); status.text = "Đã yêu cầu ngắt Wi-Fi." }, LinearLayout.LayoutParams(0, -2, 1f))
+        wifiButtons.addView(makeButton("NGẮT WI-FI") {
+            getSharedPreferences("remote_link", MODE_PRIVATE).edit().putBoolean("auto_connect", false).apply()
+            stopService(Intent(this, WifiReaderService::class.java))
+            status.text = "Đã ngắt Wi-Fi. Tự kết nối khi mở app đã tắt."
+        }, LinearLayout.LayoutParams(0, -2, 1f))
         outer.addView(wifiButtons)
         outer.addView(makeButton("MỞ CÀI ĐẶT TRỢ NĂNG") { startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) })
         val global = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
@@ -157,15 +162,36 @@ class MainActivity : Activity() {
         val host = wifiHost.text.toString().trim()
         val port = wifiPort.text.toString().toIntOrNull()?.takeIf { it in 1..65535 }
         if (host.isBlank() || port == null) { status.text = "IP hoặc cổng Wi-Fi không hợp lệ."; return }
-        getSharedPreferences("remote_link", MODE_PRIVATE).edit().putString("host", host).putInt("port", port).apply()
+        getSharedPreferences("remote_link", MODE_PRIVATE).edit()
+            .putString("host", host).putInt("port", port).putBoolean("auto_connect", true).apply()
         stopService(Intent(this, UsbReaderService::class.java))
+        startWifiService(host, port)
+    }
+
+    private fun autoConnectWifiIfEnabled() {
+        val prefs = getSharedPreferences("remote_link", MODE_PRIVATE)
+        if (!prefs.getBoolean("auto_connect", false)) return
+        val host = prefs.getString("host", "192.168.100.194")?.trim().orEmpty()
+        val port = prefs.getInt("port", 3333)
+        if (host.isBlank() || port !in 1..65535) return
+        wifiHost.setText(host)
+        wifiPort.setText(port.toString())
+        startWifiService(host, port)
+    }
+
+    private fun startWifiService(host: String, port: Int) {
         try {
-            startForegroundService(Intent(this, WifiReaderService::class.java).putExtra(WifiReaderService.EXTRA_HOST, host).putExtra(WifiReaderService.EXTRA_PORT, port))
+            startForegroundService(Intent(this, WifiReaderService::class.java)
+                .putExtra(WifiReaderService.EXTRA_HOST, host)
+                .putExtra(WifiReaderService.EXTRA_PORT, port))
             status.text = "Đang kết nối ESP8266 tại $host:$port ..."
-        } catch (e: Exception) { status.text = "Không thể khởi động Wi-Fi: ${e.message}" }
+        } catch (e: Exception) {
+            status.text = "Không thể khởi động Wi-Fi: ${e.message}"
+        }
     }
 
     private fun connectUsb() {
+        getSharedPreferences("remote_link", MODE_PRIVATE).edit().putBoolean("auto_connect", false).apply()
         stopService(Intent(this, WifiReaderService::class.java))
         val drivers = UsbSerialProber.getDefaultProber().findAllDrivers(usbManager)
         if (drivers.isEmpty()) { status.text = "Không tìm thấy USB-Serial. Kiểm tra OTG/CP2102 và cáp."; return }
