@@ -168,7 +168,14 @@ class RemoteAccessibilityService : AccessibilityService() {
         screenW = resources.displayMetrics.widthPixels.coerceAtLeast(1)
         screenH = resources.displayMetrics.heightPixels.coerceAtLeast(1)
         val count = prefs.getInt("k${key}_multi_count", 1).coerceIn(1, 10)
-        if (count > 1) { runMultiClick(key, 0, count); return }
+        if (count > 1) {
+            // Mark this key as active before runMultiClick checks containsKey().
+            // A null Runnable is intentional: it represents an active sequence
+            // while the first delay / gesture is being scheduled.
+            active[key] = null
+            runMultiClick(key, 0, count)
+            return
+        }
         val x = prefs.getInt("k${key}_x", screenW / 2).coerceIn(0, screenW - 1)
         val y = prefs.getInt("k${key}_y", screenH / 2).coerceIn(0, screenH - 1)
         tap(x, y, key)
