@@ -84,8 +84,13 @@ class RemoteAccessibilityService : AccessibilityService() {
         val size = dp(dotSizeDp)
         val defaultX = (screenW * (0.25f + (key % 5) * 0.1f)).toInt()
         val defaultY = (screenH * (0.25f + (key / 5) * 0.07f)).toInt()
-        val x = prefs.getInt("k${key}_x", defaultX).coerceIn(0, screenW - 1)
-        val y = prefs.getInt("k${key}_y", defaultY).coerceIn(0, screenH - 1)
+        val storedX = prefs.getInt("k${key}_x", -1)
+        val storedY = prefs.getInt("k${key}_y", -1)
+        // 500/500 was the legacy manual-coordinate default; fan these markers out on first upgrade.
+        val legacyDefault = storedX == 500 && storedY == 500
+        val x = (if (storedX < 0 || legacyDefault) defaultX else storedX).coerceIn(0, screenW - 1)
+        val y = (if (storedY < 0 || legacyDefault) defaultY else storedY).coerceIn(0, screenH - 1)
+        if (storedX < 0 || legacyDefault) prefs.edit().putInt("k${key}_x", x).putInt("k${key}_y", y).apply()
         val view = TextView(this).apply {
             text = (key + 1).toString(); textSize = 12f; gravity = Gravity.CENTER
             setTextColor(Color.WHITE); elevation = dp(8).toFloat()
