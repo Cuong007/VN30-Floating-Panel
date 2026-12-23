@@ -2,7 +2,7 @@
 
 Ứng dụng nhận lệnh PRESSn, REPEATn, RELEASEn từ USB-serial CP2102 ở 9600 baud và click qua Android AccessibilityService.
 
-- 31 cấu hình key1 … key31, bật/tắt riêng (tương ứng lệnh PRESS1 … PRESS31 từ ESP8266).
+- 31 cấu hình key0 … key30, bật/tắt riêng (tương ứng lệnh PRESS1 … PRESS31 từ ESP8266: PRESS1 → key0, …, PRESS31 → key30).
 - Tọa độ X/Y theo pixel.
 - Một lần hoặc Giữ (click ngay, sau ngưỡng giữ thì click lặp).
 - Chu kỳ lặp 80–3000 ms; ngưỡng giữ 150–5000 ms.
