@@ -43,7 +43,14 @@ class MainActivity : Activity() {
         buildUi()
         registerReceiver(permissionReceiver, IntentFilter(permissionAction), RECEIVER_NOT_EXPORTED)
         registerReceiver(serialStatusReceiver, IntentFilter(RemoteAccessibilityService.ACTION_SERIAL), RECEIVER_NOT_EXPORTED)
+        registerReceiver(wifiStatusReceiver, IntentFilter(WifiReaderService.ACTION_WIFI_STATUS), RECEIVER_NOT_EXPORTED)
         refreshStatus()
+    }
+
+    private val wifiStatusReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            status.text = intent.getStringExtra("message") ?: "Trạng thái Wi-Fi đã thay đổi."
+        }
     }
 
     private val serialStatusReceiver = object : BroadcastReceiver() {
@@ -52,13 +59,15 @@ class MainActivity : Activity() {
             val match = Regex("^(PRESS|REPEAT|RELEASE)(\\d+)$").matchEntire(line) ?: return
             val wireKey = match.groupValues[2].toIntOrNull() ?: return
             val displayKey = wireKey.takeIf { it in 0..30 } ?: return
-            status.text = "USB nhận $line → key$displayKey. Kiểm tra key này đã bật và Trợ năng đang hoạt động."
+            val source = intent.getStringExtra("source") ?: "USB"
+            status.text = "$source nhận $line → key$displayKey. Nếu chưa click, kiểm tra key đã bật và Trợ năng đang hoạt động."
         }
     }
 
     override fun onDestroy() {
         try { unregisterReceiver(permissionReceiver) } catch (_: Exception) {}
         try { unregisterReceiver(serialStatusReceiver) } catch (_: Exception) {}
+        try { unregisterReceiver(wifiStatusReceiver) } catch (_: Exception) {}
         super.onDestroy()
     }
 
