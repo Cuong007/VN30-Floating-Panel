@@ -161,7 +161,7 @@ class MainActivity : Activity() {
         loadRows()
     }
 
-    private data class KeyRow(val enabled: CheckBox, val mode: Spinner, val interval: EditText, val hold: EditText)
+    private data class KeyRow(val enabled: CheckBox, val mode: Spinner, val interval: EditText, val hold: EditText, val multi: Button)
     private fun makeButton(label: String, action: () -> Unit) = Button(this).apply { text = label; setOnClickListener { action() } }
     private fun broadcast(action: String, value: Boolean) {
         sendBroadcast(Intent(action).setPackage(packageName).putExtra(RemoteAccessibilityService.EXTRA_VALUE, value))
@@ -323,16 +323,52 @@ class MainActivity : Activity() {
                 setOnCheckedChangeListener { _, _ -> saveRows(); refreshDots() }
             }
             val mode = Spinner(this).apply {
-                adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, listOf("Một lần", "Giữ"))
-                setSelection(if (prefs.getBoolean("k${n}_continuous", false)) 1 else 0)
+                adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, listOf("Một lần", "Giữ", "Nhiều lần"))
+                setSelection(when { prefs.getInt("k${n}_multi_count", 1) > 1 -> 2; prefs.getBoolean("k${n}_continuous", false) -> 1; else -> 0 })
             }
             val interval = numberField(prefs.getInt("k${n}_interval", 120).toString())
             val hold = numberField(prefs.getInt("k${n}_hold", 400).toString())
+            val multi = makeButton("${prefs.getInt("k${n}_multi_count", 1)}×") { configureMultiClick(n) }
             line.addView(enabled); line.addView(mode, LinearLayout.LayoutParams(0, 48, 1.1f))
             line.addView(interval, LinearLayout.LayoutParams(0, 48, 0.8f)); line.addView(hold, LinearLayout.LayoutParams(0, 48, 0.8f))
-            rows.addView(line); rowViews.add(KeyRow(enabled, mode, interval, hold))
+            line.addView(multi, LinearLayout.LayoutParams(0, 48, 0.65f))
+            rows.addView(line); rowViews.add(KeyRow(enabled, mode, interval, hold, multi))
         }
     }
+    private fun configureMultiClick(key: Int) {
+        val prefs = getSharedPreferences(RemoteAccessibilityService.PREFS, MODE_PRIVATE)
+        val count = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, (2..10).map { "$it lần" })
+            setSelection(prefs.getInt("k${key}_multi_count", 2).coerceIn(2, 10) - 2)
+        }
+        val fields = mutableListOf<EditText>()
+        val panel = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(16, 8, 16, 8) }
+        panel.addView(TextView(this).apply { text = "Số vị trí click cho key$key" }); panel.addView(count)
+        val delays = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }; panel.addView(delays)
+        fun rebuild() {
+            delays.removeAllViews(); fields.clear()
+            repeat(count.selectedItemPosition + 2) { i ->
+                delays.addView(TextView(this).apply { text = "$key${(97 + i).toChar()} - độ trễ (ms)" })
+                val f = numberField(prefs.getInt("k${key}_multi_delay_$i", if (i == 0) 100 else 500).toString())
+                fields.add(f); delays.addView(f)
+            }
+        }
+        count.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: android.view.View?, position: Int, id: Long) { rebuild() }
+        }
+        rebuild()
+        AlertDialog.Builder(this).setTitle("Click nhiều lần - key$key").setView(panel)
+            .setPositiveButton("Lưu") { _, _ ->
+                val n = count.selectedItemPosition + 2
+                val edit = prefs.edit().putInt("k${key}_multi_count", n).putBoolean("k${key}_continuous", false)
+                fields.forEachIndexed { i, f -> edit.putInt("k${key}_multi_delay_$i", (f.text.toString().toIntOrNull() ?: 100).coerceIn(0, 60000)) }
+                edit.apply()
+                rowViews.getOrNull(key)?.let { it.mode.setSelection(2); it.multi.text = n.toString() + "×" }
+                refreshDots()
+            }.setNegativeButton("Hủy", null).show()
+    }
+
     private fun numberField(value: String) = EditText(this).apply {
         setText(value); inputType = android.text.InputType.TYPE_CLASS_NUMBER; textSize = 12f; setSingleLine(true); setPadding(3, 2, 3, 2)
     }
@@ -342,6 +378,7 @@ class MainActivity : Activity() {
         rowViews.forEachIndexed { n, row ->
             editor.putBoolean("k${n}_on", row.enabled.isChecked)
             editor.putBoolean("k${n}_continuous", row.mode.selectedItemPosition == 1)
+            if (row.mode.selectedItemPosition != 2) editor.putInt("k${n}_multi_count", 1)
             editor.putInt("k${n}_interval", (row.interval.text.toString().toIntOrNull() ?: 120).coerceIn(80, 3000))
             editor.putInt("k${n}_hold", (row.hold.text.toString().toIntOrNull() ?: 400).coerceIn(150, 5000))
         }
