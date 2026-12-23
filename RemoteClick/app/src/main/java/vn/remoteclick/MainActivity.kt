@@ -6,6 +6,8 @@ import android.app.PendingIntent
 import android.content.*
 import android.hardware.usb.UsbManager
 import android.os.Bundle
+import java.io.BufferedReader
+import java.io.InputStreamReader
 import android.provider.Settings
 import android.view.Gravity
 import android.widget.*
@@ -21,6 +23,7 @@ class MainActivity : Activity() {
     private var dotsVisible = true
     private var dotsLocked = false
     private var dotSize = 48
+    private var pendingExportJson: String? = null
 
     private val permissionReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -78,6 +81,10 @@ class MainActivity : Activity() {
         profiles.addView(makeButton("LƯU PROFILE") { saveProfileDialog() }, LinearLayout.LayoutParams(0, -2, 1f))
         profiles.addView(makeButton("TẢI PROFILE") { loadProfileDialog() }, LinearLayout.LayoutParams(0, -2, 1f))
         outer.addView(profiles)
+        val fileProfiles = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fileProfiles.addView(makeButton("XUẤT PROFILE RA FILE") { exportProfileDialog() }, LinearLayout.LayoutParams(0, -2, 1f))
+        fileProfiles.addView(makeButton("NHẬP PROFILE TỪ FILE") { importProfileFile() }, LinearLayout.LayoutParams(0, -2, 1f))
+        outer.addView(fileProfiles)
         outer.addView(makeButton("LƯU CẤU HÌNH 31 NÚT") { saveRows(); refreshDots(); Toast.makeText(this, "Đã lưu cấu hình", Toast.LENGTH_SHORT).show() })
         outer.addView(makeButton("DỪNG CLICK") { sendBroadcast(Intent(RemoteAccessibilityService.ACTION_STOP).setPackage(packageName)) })
         outer.addView(TextView(this).apply {
@@ -165,6 +172,88 @@ class MainActivity : Activity() {
             getSharedPreferences("remote_click_profiles", MODE_PRIVATE).edit().putString("profile_$name", data.toString()).apply()
             Toast.makeText(this, "Đã lưu profile $name", Toast.LENGTH_SHORT).show()
         }.setNegativeButton("Hủy", null).show()
+    }
+
+    private fun buildProfileJson(): JSONObject {
+        saveRows()
+        val prefs = getSharedPreferences(RemoteAccessibilityService.PREFS, MODE_PRIVATE)
+        val data = JSONObject()
+        for (key in 0..30) for (field in listOf("on", "x", "y", "continuous", "interval", "hold")) {
+            val k = "k${key}_$field"
+            when (field) {
+                "on", "continuous" -> data.put(k, prefs.getBoolean(k, false))
+                else -> data.put(k, prefs.getInt(k, if (field == "interval") 120 else if (field == "hold") 400 else 0))
+            }
+        }
+        data.put("dotSize", dotSize); data.put("dotsVisible", dotsVisible); data.put("dotsLocked", dotsLocked)
+        data.put("format", "RemoteClickProfile"); data.put("version", 1)
+        return data
+    }
+
+    private fun exportProfileDialog() {
+        val input = EditText(this).apply { hint = "Tên file profile"; setText("RemoteClick-profile") }
+        AlertDialog.Builder(this).setTitle("Xuất profile").setMessage("Chọn tên file, sau đó chọn thư mục lưu trong bộ nhớ.")
+            .setView(input).setPositiveButton("Chọn nơi lưu") { _, _ ->
+                val name = input.text.toString().trim().ifBlank { "RemoteClick-profile" }
+                pendingExportJson = buildProfileJson().toString(2)
+                val intent = Intent(Intent.ACTION_CREATE_DOCUMENT).apply {
+                    addCategory(Intent.CATEGORY_OPENABLE); type = "application/json"
+                    putExtra(Intent.EXTRA_TITLE, if (name.endsWith(".json")) name else "$name.json")
+                }
+                startActivityForResult(intent, 7101)
+            }.setNegativeButton("Hủy", null).show()
+    }
+
+    private fun importProfileFile() {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
+            addCategory(Intent.CATEGORY_OPENABLE); type = "*/*"
+            putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/json", "text/plain"))
+        }
+        startActivityForResult(intent, 7102)
+    }
+
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        super.onActivityResult(requestCode, resultCode, data)
+        if (resultCode != RESULT_OK) { pendingExportJson = null; return }
+        val uri = data?.data ?: return
+        try {
+            when (requestCode) {
+                7101 -> {
+                    val json = pendingExportJson ?: return
+                    contentResolver.openOutputStream(uri)?.use { it.write(json.toByteArray(Charsets.UTF_8)) } ?: error("Không mở được file để ghi")
+                    Toast.makeText(this, "Đã xuất profile ra file JSON", Toast.LENGTH_LONG).show()
+                    pendingExportJson = null
+                }
+                7102 -> {
+                    val json = contentResolver.openInputStream(uri)?.use { BufferedReader(InputStreamReader(it, Charsets.UTF_8)).readText() } ?: error("Không mở được file")
+                    applyProfile(JSONObject(json))
+                    Toast.makeText(this, "Đã nhập và áp dụng profile", Toast.LENGTH_LONG).show()
+                }
+            }
+        } catch (e: Exception) { Toast.makeText(this, "Lỗi file profile: ${e.message}", Toast.LENGTH_LONG).show() }
+    }
+
+    private fun applyProfile(data: JSONObject) {
+        val editor = getSharedPreferences(RemoteAccessibilityService.PREFS, MODE_PRIVATE).edit()
+        for (key in 0..30) for (field in listOf("on", "x", "y", "continuous", "interval", "hold")) {
+            val k = "k${key}_$field"
+            if (data.has(k)) {
+                if (field == "on" || field == "continuous") editor.putBoolean(k, data.getBoolean(k)) else editor.putInt(k, data.getInt(k))
+            }
+        }
+        editor.apply()
+        rowViews.forEachIndexed { i, row ->
+            row.enabled.isChecked = data.optBoolean("k${i}_on", false)
+            row.mode.setSelection(if (data.optBoolean("k${i}_continuous", false)) 1 else 0)
+            row.interval.setText(data.optInt("k${i}_interval", 120).toString())
+            row.hold.setText(data.optInt("k${i}_hold", 400).toString())
+        }
+        dotSize = data.optInt("dotSize", dotSize).coerceIn(24, 96)
+        dotsVisible = data.optBoolean("dotsVisible", true); dotsLocked = data.optBoolean("dotsLocked", false)
+        broadcast(RemoteAccessibilityService.ACTION_DOT_LOCK, dotsLocked)
+        broadcast(RemoteAccessibilityService.ACTION_DOT_VISIBLE, dotsVisible)
+        sendBroadcast(Intent(RemoteAccessibilityService.ACTION_DOT_SIZE).setPackage(packageName).putExtra(RemoteAccessibilityService.EXTRA_VALUE, dotSize))
+        refreshDots()
     }
 
     private fun loadProfileDialog() {
