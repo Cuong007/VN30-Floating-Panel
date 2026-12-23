@@ -24,6 +24,7 @@ class WifiReaderService : Service() {
         private const val NOTIFICATION_ID = 42
         private const val DEFAULT_HOST = "192.168.100.194"
         private const val DEFAULT_PORT = 3333
+        private const val HEARTBEAT_INTERVAL_MS = 5000L
     }
 
     private val running = AtomicBoolean(false)
@@ -91,6 +92,8 @@ class WifiReaderService : Service() {
                         Log.i("RemoteClick", "Wi-Fi TCP connected to $host:$port")
                         broadcastStatus("Wi-Fi đã kết nối $host:$port. Đang chờ remote.", true)
                         socket.soTimeout = 1000
+                        val output = socket.getOutputStream()
+                        var lastHeartbeat = System.currentTimeMillis()
                         BufferedReader(InputStreamReader(socket.getInputStream(), Charsets.US_ASCII)).use { reader ->
                             while (running.get() && !Thread.currentThread().isInterrupted) {
                                 try {
@@ -104,7 +107,16 @@ class WifiReaderService : Service() {
                                         Log.w("RemoteClick", "Ignored invalid Wi-Fi line: [$value]")
                                     }
                                 } catch (_: SocketTimeoutException) {
-                                    // Poll periodically so stop requests are handled promptly.
+                                    // ESP8266 does not implement PONG. Send a small TCP payload;
+                                    // the peer TCP stack must ACK it. A dead/rebooted peer causes
+                                    // a socket error, then the outer loop reconnects automatically.
+                                    val now = System.currentTimeMillis()
+                                    if (now - lastHeartbeat >= HEARTBEAT_INTERVAL_MS) {
+                                        output.write("PING\\n".toByteArray(Charsets.US_ASCII))
+                                        output.flush()
+                                        lastHeartbeat = now
+                                        Log.d("RemoteClick", "Wi-Fi heartbeat sent")
+                                    }
                                 }
                             }
                         }
