@@ -152,7 +152,15 @@ class RemoteAccessibilityService : AccessibilityService() {
 
     private fun parse(line: String) {
         val m = Regex("^(PRESS|REPEAT|RELEASE)(\\d+)$").matchEntire(line) ?: return
-        val key = m.groupValues[2].toIntOrNull()?.takeIf { it in 0..30 } ?: return
+        // The ESP8266 firmware numbers physical remote buttons from 1 to 31,
+        // while the app stores keys internally as 0 to 30.
+        // Accept PRESS0 as a legacy alias for the first key as well.
+        val wireKey = m.groupValues[2].toIntOrNull() ?: return
+        val key = when (wireKey) {
+            in 1..31 -> wireKey - 1
+            0 -> 0
+            else -> return
+        }
         when (m.groupValues[1]) { "PRESS" -> onPress(key); "RELEASE" -> onRelease(key) }
     }
 
