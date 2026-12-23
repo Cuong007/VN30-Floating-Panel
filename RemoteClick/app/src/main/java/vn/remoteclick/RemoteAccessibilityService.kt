@@ -113,7 +113,7 @@ class RemoteAccessibilityService : AccessibilityService() {
                 size, size, WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
                 WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
                 PixelFormat.TRANSLUCENT
-            ).apply { gravity = Gravity.TOP or Gravity.START; x = x - size / 2; y = y - size / 2 }
+            ).apply { gravity = Gravity.TOP or Gravity.START; this.x = x - size / 2; this.y = y - size / 2 }
             try {
                 windowManager.addView(view, params)
                 dotView = view
