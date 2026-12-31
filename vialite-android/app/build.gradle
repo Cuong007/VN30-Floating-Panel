@@ -7,7 +7,13 @@ android {
         applicationId 'com.vn30.vialite'
         minSdk 26
         targetSdk 32
-        versionCode 1
-        versionName '0.1.0'
+        versionCode 2
+        versionName '0.1.1'
     }
+}
+
+dependencies {
+    // Serves bundled Vite modules from a secure HTTPS-like origin. Android WebView
+    // blocks ES modules loaded from file:// origins, leaving Vialite's README fallback visible.
+    implementation 'androidx.webkit:webkit:1.12.1'
 }
