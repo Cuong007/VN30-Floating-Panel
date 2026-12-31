@@ -14,16 +14,18 @@ import android.hardware.usb.UsbInterface;
 import android.hardware.usb.UsbManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.util.Log;
 import android.webkit.JavascriptInterface;
 import android.webkit.WebChromeClient;
 import android.webkit.WebView;
-import android.webkit.WebViewClient;
+import androidx.webkit.WebViewAssetLoader;
 import org.json.JSONObject;
 import java.util.Base64;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 
 public class MainActivity extends Activity {
+    private static final String TAG = "VialiteOTG";
     private static final String ACTION_USB_PERMISSION = "com.vn30.vialite.USB_PERMISSION";
     private static final int TARGET_VID = 0xFEED;
     private static final int TARGET_PID = 0x6130;
@@ -39,6 +41,7 @@ public class MainActivity extends Activity {
     private CountDownLatch permissionLatch;
     private volatile boolean permissionGranted;
     private WebView webView;
+    private WebViewAssetLoader assetLoader;
 
     private final BroadcastReceiver usbReceiver = new BroadcastReceiver() {
         @Override public void onReceive(Context context, Intent intent) {
@@ -69,17 +72,33 @@ public class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 33) registerReceiver(usbReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
         else registerReceiver(usbReceiver, filter);
 
+        // WebView blocks ES module scripts from file:// origins on Android. Serve
+        // the packaged Vite app through WebViewAssetLoader's local HTTPS origin.
+        assetLoader = new WebViewAssetLoader.Builder()
+            .addPathHandler("/assets/", new WebViewAssetLoader.AssetsPathHandler(this))
+            .build();
+
         webView = new WebView(this);
         webView.getSettings().setJavaScriptEnabled(true);
         webView.getSettings().setDomStorageEnabled(true);
-        webView.getSettings().setAllowFileAccess(true);
-        webView.getSettings().setAllowContentAccess(true);
-        webView.setWebViewClient(new WebViewClient());
-        webView.setWebChromeClient(new WebChromeClient());
+        webView.getSettings().setAllowFileAccess(false);
+        webView.getSettings().setAllowContentAccess(false);
+        webView.setWebViewClient(new WebViewAssetLoader.WebViewClient(assetLoader) {
+            @Override public void onPageFinished(WebView view, String url) {
+                super.onPageFinished(view, url);
+                Log.i(TAG, "Vialite page loaded: " + url);
+            }
+        });
+        webView.setWebChromeClient(new WebChromeClient() {
+            @Override public boolean onConsoleMessage(android.webkit.ConsoleMessage message) {
+                Log.d(TAG, "WebView: " + message.message() + " @ " + message.sourceId() + ":" + message.lineNumber());
+                return true;
+            }
+        });
         webView.addJavascriptInterface(new AndroidVialBridge(), "AndroidVial");
         WebView.setWebContentsDebuggingEnabled(true);
         setContentView(webView);
-        webView.loadUrl("file:///android_asset/www/index.html");
+        webView.loadUrl("https://appassets.androidplatform.net/assets/www/index.html");
     }
 
     private JSONObject result(boolean ok, String message) {
