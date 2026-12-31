@@ -124,4 +124,15 @@ if "if (window.AndroidVial) return false;" not in h:
         raise SystemExit("auto-reconnect anchor not found; upstream changed")
     h = h.replace(old, new, 1)
 hook.write_text(h, encoding="utf-8")
+
+waiting = root / "src/components/connect/WaitingForConnection.tsx"
+w = waiting.read_text(encoding="utf-8")
+old_support = '  const [support] = useState(getSupportStatus);'
+new_support = '  const [support] = useState<SupportStatus>(() => window.AndroidVial ? "supported" : getSupportStatus());'
+if new_support not in w:
+    if old_support not in w:
+        raise SystemExit("WaitingForConnection support anchor not found; upstream changed")
+    w = w.replace(old_support, new_support, 1)
+waiting.write_text(w, encoding="utf-8")
+
 print("Vialite Android USB transport patch applied.")
