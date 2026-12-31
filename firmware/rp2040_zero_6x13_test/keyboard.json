@@ -659,5 +659,10 @@
         }
       ]
     }
+  },
+  "usb": {
+    "vid": "0xFEED",
+    "pid": "0x6130",
+    "device_version": "1.0.0"
   }
 }
