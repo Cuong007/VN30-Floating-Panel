@@ -135,4 +135,15 @@ if new_support not in w:
     w = w.replace(old_support, new_support, 1)
 waiting.write_text(w, encoding="utf-8")
 
+
+vite_config = root / "vite.config.ts"
+v = vite_config.read_text(encoding="utf-8")
+old_vite = "export default defineConfig({"
+new_vite = 'export default defineConfig({\\n  base: "./",'
+if 'base: "./"' not in v:
+    if old_vite not in v:
+        raise SystemExit("vite.config.ts base anchor not found; upstream changed")
+    v = v.replace(old_vite, new_vite, 1)
+vite_config.write_text(v, encoding="utf-8")
+
 print("Vialite Android USB transport patch applied.")
