@@ -49,10 +49,17 @@ jobs:
           . .venv/bin/activate
           make handwired/rp2040_zero_6x13_test:vial
 
+      - name: Collect UF2
+        run: |
+          UF2="$(find . -type f -name 'handwired_rp2040_zero_6x13_test_vial.uf2' -print -quit)"
+          test -n "$UF2"
+          cp "$UF2" RP2040-Zero-6x13-Test.uf2
+          ls -lh RP2040-Zero-6x13-Test.uf2
+
       - name: Upload UF2 artifact
         uses: actions/upload-artifact@v4
         with:
           name: RP2040-Zero-6x13-Test-UF2
-          path: qmk/.build/*.uf2
+          path: RP2040-Zero-6x13-Test.uf2
           if-no-files-found: error
           retention-days: 30
