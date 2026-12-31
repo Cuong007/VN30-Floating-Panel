@@ -9,3 +9,5 @@ The workflow clones a pinned upstream Vialite revision, applies the Android tran
 The initial milestone is USB permission, Vial handshake, keyboard definition and keymap reading. Editing functions require real-device verification before production use.
 
 Based on https://github.com/tcyeee/vialite (GPL-2.0). This wrapper and modifications are distributed under GPL-2.0; see upstream for license text.
+
+The Android build also marks the native USB bridge as a supported transport on the Vialite connect screen and disables WebHID-only silent reconnect in Android WebView.
