@@ -1,0 +1,81 @@
+name: Build Vialite Android OTG APK
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [ "feature/vialite-android-apk" ]
+    paths:
+      - "vialite-android/**"
+      - ".github/workflows/build-vialite-android.yml"
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Android wrapper
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: ""
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@v4
+        with:
+          version: "11.16.0"
+
+      - name: Fetch pinned Vialite source
+        run: |
+          git clone https://github.com/tcyeee/vialite.git vialite-upstream
+          git -C vialite-upstream checkout 6a3c61c8f34adb08f0e11e4294245890f3371fd8
+
+      - name: Apply Android USB transport adapter
+        run: |
+          python3 vialite-android/scripts/patch_vialite.py vialite-upstream
+          git -C vialite-upstream diff --check
+
+      - name: Install Vialite dependencies
+        working-directory: vialite-upstream
+        run: pnpm install --frozen-lockfile
+
+      - name: Typecheck, build and test Vialite
+        working-directory: vialite-upstream
+        run: |
+          pnpm build
+          pnpm test
+
+      - name: Package Vialite web assets into Android app
+        run: |
+          mkdir -p vialite-android/app/src/main/assets/www
+          cp -a vialite-upstream/dist/. vialite-android/app/src/main/assets/www/
+
+      - name: Set up Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.10.2"
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v4
+
+      - name: Install Android SDK packages
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+
+      - name: Build debug APK
+        working-directory: vialite-android
+        run: gradle --no-daemon assembleDebug
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: Vialite-Android-OTG-APK
+          path: vialite-android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+          retention-days: 30
